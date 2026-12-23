@@ -40,9 +40,8 @@ contract ParityFixture is Test {
     function setUp() public {
         // CI generates a fresh batch each run and points here, so the
         // committed fixture is never rewritten by a verification step.
-        string memory path = vm.envOr(
-            "CALDERA_PARITY_FIXTURE", string.concat(vm.projectRoot(), "/test/fixtures/parity.json")
-        );
+        string memory path =
+            vm.envOr("CALDERA_PARITY_FIXTURE", string.concat(vm.projectRoot(), "/test/fixtures/parity.json"));
         if (!vm.exists(path)) return;
         bytes memory raw = vm.parseJson(vm.readFile(path), ".cases");
         Case[] memory parsed = abi.decode(raw, (Case[]));
