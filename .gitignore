@@ -1,0 +1,15 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+
+node_modules/
+
+# Foundry outputs & local broadcast logs
+out/
+cache/
+broadcast/
+
+# Temporary QA captures (curated hero assets under docs/ ARE committed)
+qa-output/
+test-results/
