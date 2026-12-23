@@ -1,0 +1,24 @@
+{
+  "name": "caldera",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Caldera: Deterministic Siege Engine \u2014 zero-dependency WebGL2/GLSL terrain tactics backed by a bit-exact cross-runtime simulation kernel.",
+  "scripts": {
+    "serve": "python3 -m http.server 3000",
+    "director": "node indexer/director-service.mjs",
+    "parity": "node scripts/parity-check.mjs --cases 64",
+    "qa": "node scripts/qa-playwright.mjs",
+    "test:contracts": "forge test -vv",
+    "test:gas": "forge test --gas-report",
+    "test:invariant": "forge test --match-path 'test/CalderaInvariants.t.sol' -vv",
+    "build": "forge build --deny warnings",
+    "test:director": "node scripts/test-director.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  },
+  "optionalDependencies": {
+    "@google/genai": "^3.12.0"
+  }
+}

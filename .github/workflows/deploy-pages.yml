@@ -1,0 +1,190 @@
+name: Verify and Deploy
+
+# The gate order matters. Contracts are checked first because a failure
+# there invalidates everything downstream; the Node/EVM parity check runs
+# before the browser QA because a desync makes the client's numbers
+# meaningless even if it renders perfectly. Pages only publishes if all of
+# it is green.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  FOUNDRY_PROFILE: ci
+
+jobs:
+  contracts:
+    name: Contracts — build, test, fuzz, invariants
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.11.0
+
+      - name: Show versions
+        run: |
+          forge --version
+          node --version
+
+      # --deny warnings, not --deny-warnings: the flag was renamed in 1.11
+      # and the old spelling is silently accepted as a no-op by some builds.
+      - name: Build with warnings as errors
+        run: forge build --deny warnings
+
+      - name: Check formatting
+        run: forge fmt --check
+
+      - name: Unit and fuzz tests
+        run: forge test --match-path 'test/Caldera.t.sol' -vv
+
+      - name: Stateful invariants
+        run: forge test --match-path 'test/CalderaInvariants.t.sol' -vv
+
+      - name: Gas report
+        run: forge test --gas-report --match-path 'test/Caldera.t.sol' | tee gas-report.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gas-report
+          path: gas-report.txt
+
+  parity:
+    name: Determinism — Node vs EVM
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: contracts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.11.0
+
+      # The committed fixture pins the hashes a known-good build produced.
+      # Replaying it first catches a regression in CalderaSimLib even when
+      # the generator would have produced the same wrong answer twice.
+      - name: Replay the committed fixture
+        run: forge test --match-contract ParityFixture -vv
+
+      - name: Generate fresh cases and cross-check
+        run: node scripts/parity-check.mjs --cases 96 --seed ${{ github.run_number }}
+
+      - name: Director validation gate
+        run: node scripts/test-director.mjs
+
+      - name: Fail if the fixture drifted
+        run: |
+          if ! git diff --quiet -- test/fixtures/parity.json; then
+            echo "::error::test/fixtures/parity.json changed during CI."
+            echo "The committed fixture no longer matches what the kernel produces."
+            git --no-pager diff --stat -- test/fixtures/parity.json
+            exit 1
+          fi
+
+  browser:
+    name: Client — headless WebGL2 QA
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: parity
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+
+      - name: Browser QA
+        run: node scripts/qa-playwright.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-screenshots
+          path: qa-output/
+
+  secrets-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Matches secret *values*, not the names of environment variables.
+      # index.html and the README both mention GEMINI_API_KEY by name while
+      # explaining that it never leaves the server, and a name-based grep
+      # would fail the build for saying so.
+      - name: Scan the published surface for credentials
+        run: |
+          PATTERN='AIza[0-9A-Za-z_-]{33}|0x[0-9a-fA-F]{64}[[:space:]]*$|(GEMINI_API_KEY|PRIVATE_KEY|ETHERSCAN_API_KEY)[[:space:]]*[:=][[:space:]]*["'"'"'][^"'"'"']{12,}'
+          if grep -rEn "$PATTERN" index.html sim/ indexer/ scripts/ 2>/dev/null; then
+            echo "::error::a credential-shaped value is present in published files"
+            exit 1
+          fi
+          if [ -f .env ]; then
+            echo "::error::.env is committed"
+            exit 1
+          fi
+          echo "no credentials found in the published surface"
+
+  deploy:
+    name: Deploy to GitHub Pages
+    runs-on: ubuntu-latest
+    needs: [contracts, parity, browser, secrets-scan]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # index.html imports sim/caldera-sim.mjs as a module rather than
+      # inlining a copy of the kernel, so the published site needs both.
+      # Shipping a duplicated kernel would undo the one property this
+      # project exists to demonstrate.
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/sim _site/docs
+          cp index.html _site/
+          cp sim/caldera-sim.mjs _site/sim/
+          if [ -d docs ]; then cp -r docs/* _site/docs/ 2>/dev/null || true; fi
+          touch _site/.nojekyll
+          echo "published files:"
+          find _site -type f | sort
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

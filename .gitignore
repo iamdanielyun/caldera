@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# Both spellings: a local `node_modules` symlink into a shared toolchain is
+# a file, not a directory, and the trailing-slash form does not match it.
+node_modules
 node_modules/
 
 # Foundry outputs & local broadcast logs

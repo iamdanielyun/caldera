@@ -1,0 +1,2958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Caldera — Deterministic Siege Engine</title>
+<meta name="description" content="A zero-dependency WebGL2 terrain tactics game backed by a bit-exact deterministic simulation kernel shared by the browser, Node and the EVM.">
+<style>
+  :root {
+    --bg: #05070a;
+    --panel: #0b1016cc;
+    --panel-solid: #0b1016;
+    --line: #1b2834;
+    --line-soft: #141e27;
+    --ink: #d8e4ee;
+    --dim: #6e8798;
+    --dimmer: #465866;
+    --hot: #f6b73c;
+    --lava: #ff6a2b;
+    --cool: #4fc3f7;
+    --ok: #5ddc9a;
+    --bad: #ff5f6d;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--ink);
+    font-family: var(--mono);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+
+  #stage { position: fixed; inset: 0; }
+  canvas#gl { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+
+  /* ---------------------------------------------------------------- panels */
+  .panel {
+    position: absolute;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  #brand { top: 16px; left: 16px; padding: 12px 16px; }
+  #brand h1 {
+    margin: 0; font-size: 15px; letter-spacing: 2.4px; color: var(--hot);
+    font-weight: 700;
+  }
+  #brand p { margin: 4px 0 0; font-size: 10.5px; color: var(--dim); letter-spacing: .7px; }
+
+  #hud {
+    top: 16px; right: 16px; padding: 0; display: flex; overflow: hidden;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-cell { padding: 9px 13px; border-right: 1px solid var(--line-soft); min-width: 62px; }
+  .hud-cell:last-child { border-right: 0; }
+  .hud-k { font-size: 8.5px; color: var(--dimmer); letter-spacing: 1.2px; display: block; }
+  .hud-v { font-size: 14px; color: var(--ink); margin-top: 2px; display: block; }
+  #sparkWrap { padding: 7px 10px; }
+  #spark { display: block; width: 96px; height: 28px; }
+
+  #left {
+    top: 96px; left: 16px; width: 272px; padding: 14px;
+    max-height: calc(100vh - 176px); overflow-y: auto;
+  }
+  #right {
+    top: 96px; right: 16px; width: 268px; padding: 14px;
+    max-height: calc(100vh - 176px); overflow-y: auto;
+  }
+
+  .sec { font-size: 9px; letter-spacing: 1.6px; color: var(--dimmer); margin: 16px 0 8px; }
+  .sec:first-child { margin-top: 0; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; }
+  .row + .row { margin-top: 7px; }
+  .row .k { color: var(--dim); }
+  .row .v { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+  /* ---------------------------------------------------------------- tools */
+  .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tool {
+    background: #0d141b; border: 1px solid var(--line); border-radius: 7px;
+    padding: 8px 9px; cursor: pointer; text-align: left; color: var(--ink);
+    font-family: var(--mono); font-size: 10.5px; transition: border-color .12s, background .12s;
+  }
+  .tool:hover { border-color: #2d4255; background: #111b24; }
+  .tool[aria-pressed="true"] { border-color: var(--hot); background: #1d1708; color: var(--hot); }
+  .tool .cost { display: block; font-size: 8.5px; color: var(--dimmer); margin-top: 3px; letter-spacing: .5px; }
+  .tool[aria-pressed="true"] .cost { color: #a8822c; }
+
+  .btn {
+    width: 100%; background: #0d141b; border: 1px solid var(--line); border-radius: 7px;
+    padding: 9px; cursor: pointer; color: var(--ink); font-family: var(--mono);
+    font-size: 11px; letter-spacing: .8px; transition: border-color .12s, background .12s;
+  }
+  .btn:hover:not(:disabled) { border-color: #2d4255; background: #111b24; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn.primary { border-color: #6b4f16; background: #17120a; color: var(--hot); }
+  .btn.primary:hover:not(:disabled) { background: #221a0b; border-color: var(--hot); }
+  .btn + .btn { margin-top: 6px; }
+
+  .bar { height: 3px; background: var(--line-soft); border-radius: 2px; overflow: hidden; margin-top: 5px; }
+  .bar > i { display: block; height: 100%; background: var(--hot); transition: width .25s; }
+
+  /* ------------------------------------------------------------ debug tabs */
+  .modes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+  .mode {
+    background: #0d141b; border: 1px solid var(--line); border-radius: 6px;
+    padding: 7px 4px; cursor: pointer; color: var(--dim); font-family: var(--mono);
+    font-size: 8.5px; letter-spacing: .5px; text-align: center;
+  }
+  .mode:hover { border-color: #2d4255; }
+  .mode[aria-pressed="true"] { border-color: var(--cool); color: var(--cool); background: #08181f; }
+
+  .toggle { display: flex; justify-content: space-between; align-items: center; font-size: 11px; cursor: pointer; }
+  .toggle + .toggle { margin-top: 8px; }
+  .toggle input { display: none; }
+  .sw { width: 30px; height: 17px; background: var(--line); border-radius: 9px; position: relative; transition: background .15s; flex: 0 0 auto; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--dim); transition: transform .15s, background .15s; }
+  .toggle input:checked + .sw { background: #5a4414; }
+  .toggle input:checked + .sw::after { transform: translateX(13px); background: var(--hot); }
+
+  /* ----------------------------------------------------------------- log */
+  #log {
+    margin-top: 6px; font-size: 9.5px; line-height: 1.55; color: var(--dim);
+    max-height: 96px; overflow-y: auto;
+  }
+  #log div { padding: 1px 0; border-bottom: 1px solid #0f1821; }
+  #log .t { color: var(--dimmer); }
+  #log .ok { color: var(--ok); }
+  #log .warn { color: var(--hot); }
+  #log .err { color: var(--bad); }
+
+  #hash {
+    font-size: 9px; color: var(--dim); word-break: break-all; line-height: 1.5;
+    background: #070b0f; border: 1px solid var(--line-soft); border-radius: 6px; padding: 7px;
+  }
+
+  /* --------------------------------------------------------------- bottom */
+  #dock {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 16px;
+    display: flex; gap: 7px; align-items: center;
+  }
+  .chip {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+    padding: 8px 15px; font-size: 10.5px; letter-spacing: .6px; color: var(--dim);
+    cursor: pointer; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    font-family: var(--mono);
+  }
+  .chip:hover { border-color: #2d4255; color: var(--ink); }
+  .chip[aria-pressed="true"] { border-color: var(--hot); color: var(--hot); }
+  .chip .dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; margin-right: 7px; vertical-align: middle; }
+
+  #credit {
+    position: absolute; right: 18px; bottom: 20px; font-size: 9.5px; color: var(--dimmer);
+  }
+  #credit a { color: var(--dim); text-decoration: none; border-bottom: 1px solid var(--line); }
+  #credit a:hover { color: var(--hot); }
+
+  /* --------------------------------------------------------------- toast */
+  #toast {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: 72px;
+    background: var(--panel-solid); border: 1px solid var(--line); border-radius: 7px;
+    padding: 9px 16px; font-size: 11px; color: var(--ink); opacity: 0;
+    transition: opacity .2s; pointer-events: none; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; }
+
+  /* --------------------------------------------------------------- fatal */
+  #fatal {
+    position: fixed; inset: 0; display: none; place-items: center; background: #05070af2;
+    padding: 24px; z-index: 50;
+  }
+  #fatal.show { display: grid; }
+  #fatal .box {
+    max-width: 440px; border: 1px solid var(--line); border-radius: 12px;
+    padding: 26px; background: var(--panel-solid);
+  }
+  #fatal h2 { margin: 0 0 10px; font-size: 15px; color: var(--hot); letter-spacing: 1px; }
+  #fatal p { margin: 0 0 8px; font-size: 12px; line-height: 1.65; color: var(--dim); }
+  #fatal code { color: var(--ink); background: #0f1821; padding: 1px 5px; border-radius: 3px; }
+
+  /* ---------------------------------------------------------- responsive */
+  @media (max-width: 1100px) {
+    #left, #right { width: 236px; }
+    #hud { top: auto; bottom: 68px; right: 16px; }
+  }
+  @media (max-width: 900px) {
+    #brand { padding: 9px 12px; }
+    #brand h1 { font-size: 12.5px; }
+    #brand p { display: none; }
+    #left, #right {
+      position: absolute; width: calc(50% - 22px); top: auto; bottom: 64px;
+      max-height: min(40vh, 300px); padding: 11px;
+    }
+    #left { left: 16px; }
+    #right { right: 16px; }
+    #hud { top: 62px; right: 16px; left: 16px; bottom: auto; flex-wrap: wrap; }
+    .hud-cell { flex: 1 1 auto; min-width: 54px; padding: 7px 9px; }
+    #sparkWrap { display: none; }
+    #credit { display: none; }
+    #dock { bottom: 12px; gap: 5px; }
+    .chip { padding: 7px 11px; font-size: 9.5px; }
+  }
+  @media (max-width: 560px) {
+    #right { display: none; }
+    #left { width: calc(100% - 32px); max-height: min(34vh, 250px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl" aria-label="Caldera 3D terrain tactics viewport"></canvas>
+
+  <div id="brand" class="panel">
+    <h1>CALDERA</h1>
+    <p>WebGL2 · GLSL ES 3.00 · Solidity 0.8.24</p>
+  </div>
+
+  <div id="hud" class="panel">
+    <div class="hud-cell"><span class="hud-k">FPS</span><span class="hud-v" id="hFps">—</span></div>
+    <div class="hud-cell"><span class="hud-k">FRAME</span><span class="hud-v" id="hMs">—</span></div>
+    <div class="hud-cell"><span class="hud-k">DRAWS</span><span class="hud-v" id="hDraws">—</span></div>
+    <div class="hud-cell"><span class="hud-k">INST</span><span class="hud-v" id="hInst">—</span></div>
+    <div class="hud-cell"><span class="hud-k">VRAM</span><span class="hud-v" id="hVram">—</span></div>
+    <div class="hud-cell" id="sparkWrap"><canvas id="spark" width="192" height="56"></canvas></div>
+  </div>
+
+  <div id="left" class="panel">
+    <div class="sec">FORTIFICATION TOOL</div>
+    <div class="tools" id="tools"></div>
+
+    <div class="sec">REAGENTS</div>
+    <div class="row"><span class="k">Slag Block</span><span class="v" id="matSlag">0</span></div>
+    <div class="row"><span class="k">Thermal Condenser</span><span class="v" id="matCond">0</span></div>
+    <div class="row"><span class="k">Basalt Conduit</span><span class="v" id="matCdt">0</span></div>
+
+    <div class="sec">ERUPTION</div>
+    <div class="row"><span class="k">Wave</span><span class="v" id="sWave">0 / 0</span></div>
+    <div class="row"><span class="k">Phase</span><span class="v" id="sPhase">Build</span></div>
+    <div class="row"><span class="k">Spires standing</span><span class="v" id="sSpires">8 / 8</span></div>
+    <div class="bar"><i id="sBar" style="width:0%"></i></div>
+
+    <div style="margin-top:12px">
+      <button class="btn primary" id="btnErupt">TRIGGER ERUPTION</button>
+      <button class="btn" id="btnUndo">UNDO LAST</button>
+      <button class="btn" id="btnReset">RESET SECTOR</button>
+    </div>
+  </div>
+
+  <div id="right" class="panel">
+    <div class="sec">SHADER INSPECTOR</div>
+    <div class="modes" id="modes"></div>
+
+    <div class="sec">RENDER</div>
+    <label class="toggle"><span>Shadow map (2048²)</span><input type="checkbox" id="tgShadow" checked><span class="sw"></span></label>
+    <label class="toggle"><span>HDR bloom pyramid</span><input type="checkbox" id="tgBloom" checked><span class="sw"></span></label>
+    <label class="toggle"><span>Atmospheric fog</span><input type="checkbox" id="tgFog" checked><span class="sw"></span></label>
+    <label class="toggle"><span>Ember particles</span><input type="checkbox" id="tgParticles" checked><span class="sw"></span></label>
+    <label class="toggle"><span>Orbit drift</span><input type="checkbox" id="tgOrbit" checked><span class="sw"></span></label>
+
+    <div class="sec">RUN</div>
+    <div class="row"><span class="k">Score</span><span class="v" id="sScore">0</span></div>
+    <div class="row"><span class="k">Waves cleared</span><span class="v" id="sCleared">0</span></div>
+    <div class="row"><span class="k">Actions logged</span><span class="v" id="sActs">0</span></div>
+    <div class="row"><span class="k">Sim ticks</span><span class="v" id="sTicks">0</span></div>
+
+    <div class="sec">DETERMINISTIC STATE HASH</div>
+    <div id="hash">—</div>
+
+    <div class="sec">EVENT LOG</div>
+    <div id="log"></div>
+  </div>
+
+  <div id="dock">
+    <button class="chip" id="chipSandbox" aria-pressed="true"><span class="dot"></span>SANDBOX MODE</button>
+    <button class="chip" id="chipVerify">VERIFY REPLAY</button>
+    <button class="chip" id="chipCapture">CAPTURE PNG</button>
+  </div>
+
+  <div id="credit">Built by Daniel Yun · <a href="https://github.com/iamdanielyun/caldera" target="_blank" rel="noopener">Source</a></div>
+  <div id="toast"></div>
+</div>
+
+<div id="fatal">
+  <div class="box">
+    <h2>WEBGL2 UNAVAILABLE</h2>
+    <p id="fatalMsg">This engine needs a WebGL2 context with hardware acceleration.</p>
+    <p>In Chrome, check <code>chrome://gpu</code>, or enable <em>Use hardware acceleration when available</em> in Settings → System.</p>
+    <p>Everything else on this page — the deterministic kernel, the contracts and the tests — runs without a GPU.</p>
+  </div>
+</div>
+
+<script type="module">
+/* ===========================================================================
+ * Caldera — multi-pass WebGL2 / GLSL ES 3.00 engine.
+ *
+ * No rendering framework, no math library, no loader. Six passes:
+ *
+ *   0  GPU hydraulic erosion bake   ping-pong MRT, run once per seed
+ *   1  Directional shadow map       2048^2 depth + slope-scaled bias, 3x3 PCF
+ *   2  Terrain and lava surface     triplanar splatting, dual-phase flow map
+ *   3  Instanced world props        one drawElementsInstanced per prop class
+ *   4  Fog and HDR bloom pyramid    bright pass + separable ping-pong blur
+ *   5  Tone map and debug inspector ACES, vignette, six buffer views
+ *
+ * Gameplay state never touches the GPU. It lives in sim/caldera-sim.mjs —
+ * the same integer kernel the contracts run — and is uploaded to a 32x32
+ * texture each tick. The GPU decides how the caldera *looks*; it has no say
+ * in what the caldera *is*. That separation is what lets a replay hash the
+ * same here, in Node and on-chain.
+ * ========================================================================= */
+
+import {
+  GRID, TILES, MAX_WAVES, MAX_TICKS, MAX_ACTIONS, SPIRE_COUNT,
+  OP_RAISE_DIKE, OP_CARVE_CHANNEL, OP_PLACE_CONDENSER, OP_LINK_CONDUIT, OP_DETONATE_PLUG,
+  MAX_HEIGHT, MAX_LAVA, MAX_DIKE, MAX_PYLON, MAX_SPIRE_HP,
+  genesis, blankState, simulate, packAction, unpackAction, packScenario, unpackScenario,
+  stateHash, keccak256, toHex, fromHex, asciiBytes, commitHash
+} from './sim/caldera-sim.mjs';
+
+/* =========================================================================
+ * 1. Shared GLSL
+ * ========================================================================= */
+
+const GLSL_COMMON = `
+const float PI = 3.141592653589793;
+const int GRID = 32;
+
+float hash11(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1, 0)), u.x),
+             mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), u.x), u.y);
+}
+
+float fbm(vec2 p, int oct) {
+  float a = 0.5, s = 0.0, n = 0.0;
+  for (int i = 0; i < 8; i++) {
+    if (i >= oct) break;
+    s += a * vnoise(p);
+    n += a;
+    p = p * 2.03 + vec2(17.3, 9.1);
+    a *= 0.5;
+  }
+  return s / max(n, 1e-5);
+}
+
+// Worley F2 - F1: ridged cell boundaries, used for basalt fracture patterns.
+float worley(vec2 p) {
+  vec2 ip = floor(p), fp = fract(p);
+  float f1 = 8.0, f2 = 8.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 o = vec2(float(x), float(y));
+      float d = length(o + hash22(ip + o) - fp);
+      if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+    }
+  }
+  return clamp(f2 - f1, 0.0, 1.0);
+}
+`;
+
+/* -------------------------------------------------------------------------
+ * Pass 0 — hydraulic erosion bake
+ * ---------------------------------------------------------------------- */
+
+const VS_QUAD = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const FS_EROSION_SEED = `#version 300 es
+precision highp float;
+${GLSL_COMMON}
+in vec2 vUv;
+uniform float uSeed;
+layout(location = 0) out vec4 oField;   // R detail height, G sediment, B moisture, A hardness
+layout(location = 1) out vec4 oFlow;    // RG flow vector, B speed, A unused
+
+void main() {
+  vec2 p = vUv * 9.0 + uSeed * 31.7;
+
+  // Fine detail only: the macro silhouette comes from the integer kernel,
+  // which the GPU must never contradict. This layer is strictly decoration
+  // on top of the authoritative heightfield.
+  float ridge = 1.0 - abs(fbm(p * 2.1, 5) * 2.0 - 1.0);
+  float detail = fbm(p * 4.3, 6) * 0.55 + ridge * 0.45;
+  float frac = worley(p * 6.5);
+
+  // Harder rock resists erosion; basalt fracture lines are the soft paths.
+  float hardness = 0.35 + 0.65 * smoothstep(0.08, 0.5, frac);
+
+  oField = vec4(detail, 0.0, fbm(p * 1.3 + 41.0, 4), hardness);
+  oFlow = vec4(0.0, 0.0, 0.0, 1.0);
+}`;
+
+const FS_EROSION_STEP = `#version 300 es
+precision highp float;
+${GLSL_COMMON}
+in vec2 vUv;
+uniform sampler2D uField;
+uniform sampler2D uFlow;
+uniform vec2 uTexel;
+uniform float uStep;
+layout(location = 0) out vec4 oField;
+layout(location = 1) out vec4 oFlow;
+
+/**
+ * One hydraulic erosion iteration, virtual-pipes style.
+ *
+ * Water follows the steepest descent of the detail field, lifts sediment in
+ * proportion to slope and flow, and drops it where the gradient flattens.
+ * Hardness from the seed pass gates how much a texel can give up, so the
+ * Worley fracture lines carve into channels while the cell interiors stay
+ * proud. Run as a ping-pong chain; the output is a normal and sediment map,
+ * not gameplay state.
+ */
+void main() {
+  vec4 c = texture(uField, vUv);
+  float h = c.r, sed = c.g, moist = c.b, hard = c.a;
+
+  float hL = texture(uField, vUv - vec2(uTexel.x, 0.0)).r;
+  float hR = texture(uField, vUv + vec2(uTexel.x, 0.0)).r;
+  float hD = texture(uField, vUv - vec2(0.0, uTexel.y)).r;
+  float hU = texture(uField, vUv + vec2(0.0, uTexel.y)).r;
+
+  vec2 grad = vec2(hR - hL, hU - hD) * 0.5;
+  float slope = length(grad);
+
+  // Flow accumulates downhill with inertia, so channels persist between steps.
+  vec2 prevFlow = texture(uFlow, vUv).xy;
+  vec2 flow = normalize(mix(prevFlow, -grad, 0.35) + 1e-6) * min(slope * 6.0, 1.0);
+
+  float capacity = slope * length(flow) * 1.8 * (1.0 - hard * 0.7);
+  float erode = clamp(capacity - sed, 0.0, 0.035) * (1.0 - hard * 0.55);
+  float deposit = clamp(sed - capacity, 0.0, 0.035) * 0.55;
+
+  h = h - erode + deposit;
+  sed = clamp(sed + erode - deposit, 0.0, 1.0);
+
+  // Thermal weathering: slump material that stands steeper than talus angle.
+  float avg = (hL + hR + hD + hU) * 0.25;
+  h = mix(h, avg, clamp(slope - 0.055, 0.0, 1.0) * 0.26);
+
+  moist = clamp(moist * 0.985 + length(flow) * 0.05, 0.0, 1.0);
+
+  oField = vec4(clamp(h, 0.0, 2.0), sed, moist, hard);
+  oFlow = vec4(flow, slope, 1.0);
+}`;
+
+const FS_EROSION_RESOLVE = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uField;
+uniform vec2 uTexel;
+layout(location = 0) out vec4 oOut;   // RGB normal, A sediment
+
+/// Pack the eroded field into a tangent-space normal plus sediment mask.
+void main() {
+  vec4 c = texture(uField, vUv);
+  float hL = texture(uField, vUv - vec2(uTexel.x, 0.0)).r;
+  float hR = texture(uField, vUv + vec2(uTexel.x, 0.0)).r;
+  float hD = texture(uField, vUv - vec2(0.0, uTexel.y)).r;
+  float hU = texture(uField, vUv + vec2(0.0, uTexel.y)).r;
+  vec3 n = normalize(vec3((hL - hR) * 2.6, 1.0, (hD - hU) * 2.6));
+  oOut = vec4(n * 0.5 + 0.5, c.g);
+}`;
+
+/* -------------------------------------------------------------------------
+ * Pass 1 — directional shadow map
+ * ---------------------------------------------------------------------- */
+
+const VS_SHADOW_TERRAIN = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aGrid;
+uniform mat4 uLightVP;
+uniform sampler2D uSim;
+uniform float uHeightScale;
+uniform float uWorld;
+
+void main() {
+  vec2 uv = aGrid;
+  vec4 s = texture(uSim, uv);
+  float h = (s.r + s.g * 0.62) * uHeightScale;
+  vec3 world = vec3((uv.x - 0.5) * uWorld, h, (uv.y - 0.5) * uWorld);
+  gl_Position = uLightVP * vec4(world, 1.0);
+}`;
+
+const VS_SHADOW_INSTANCED = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 3) in vec4 aInstPos;    // xyz world, w scale
+layout(location = 4) in vec4 aInstTint;   // rgb tint, a kind
+uniform mat4 uLightVP;
+void main() {
+  vec3 world = aPos * aInstPos.w + aInstPos.xyz;
+  gl_Position = uLightVP * vec4(world, 1.0);
+}`;
+
+const FS_SHADOW = `#version 300 es
+precision highp float;
+void main() {}`;
+
+/* -------------------------------------------------------------------------
+ * Pass 2 — terrain and lava surface
+ * ---------------------------------------------------------------------- */
+
+const VS_TERRAIN = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aGrid;
+
+uniform mat4 uViewProj;
+uniform mat4 uLightVP;
+uniform sampler2D uSim;
+uniform float uHeightScale;
+uniform float uWorld;
+uniform float uTime;
+
+out vec3 vWorld;
+out vec2 vUv;
+out vec3 vNormal;
+out vec4 vLightPos;
+out float vLava;
+out float vDike;
+out float vPylon;
+
+float surfaceAt(vec2 uv, out vec4 s) {
+  s = texture(uSim, uv);
+  // Lava stands on top of bedrock; 0.62 keeps a deep pool from towering.
+  return (s.r + s.g * 0.62) * uHeightScale;
+}
+
+void main() {
+  vec2 uv = aGrid;
+  vec4 s;
+  float h = surfaceAt(uv, s);
+
+  // Central differences against the authoritative field, in world units.
+  float e = 1.0 / ${GRID}.0;
+  vec4 t;
+  float hL = surfaceAt(uv - vec2(e, 0.0), t);
+  float hR = surfaceAt(uv + vec2(e, 0.0), t);
+  float hD = surfaceAt(uv - vec2(0.0, e), t);
+  float hU = surfaceAt(uv + vec2(0.0, e), t);
+  float step = uWorld * e * 2.0;
+  vNormal = normalize(vec3(hL - hR, step, hD - hU));
+
+  vWorld = vec3((uv.x - 0.5) * uWorld, h, (uv.y - 0.5) * uWorld);
+  vUv = uv;
+  // One field per channel, already normalised. An earlier revision packed
+  // dike and pylon into a single byte, which decoded to garbage the moment
+  // the sampler interpolated between two tiles.
+  vLava = s.g;
+  vDike = s.b;
+  vPylon = s.a;
+  vLightPos = uLightVP * vec4(vWorld, 1.0);
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
+}`;
+
+const FS_TERRAIN = `#version 300 es
+precision highp float;
+${GLSL_COMMON}
+
+in vec3 vWorld;
+in vec2 vUv;
+in vec3 vNormal;
+in vec4 vLightPos;
+in float vLava;
+in float vDike;
+in float vPylon;
+
+uniform sampler2D uMeta;         // NEAREST: R conduit, G vent, B channel
+uniform sampler2D uErosion;      // RGB normal, A sediment
+uniform sampler2D uFlow;         // RG flow direction, B slope
+uniform sampler2D uShadow;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uShadowTexel;
+uniform int uUseShadow;
+uniform int uUseFog;
+uniform int uDebugMode;
+
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec4 oAux;   // debug channels: normal / flow / sediment
+
+/**
+ * Height-attenuated distance fog.
+ *
+ * Density falls off exponentially with altitude, so ash haze pools on the
+ * crater floor and the rim stays clear — the same cue that tells you a real
+ * valley is deep. Evaluated here rather than in the composite pass because
+ * this is where world position exists; deriving it from screen depth gives
+ * a gradient that follows the camera instead of the terrain.
+ */
+vec3 applyFog(vec3 col, vec3 world, vec3 camPos, float emissive) {
+  if (uUseFog == 0) return col;
+  float dist = length(camPos - world);
+  float altitude = max(world.y, 0.0);
+  float density = exp(-altitude * 0.34);
+  float f = 1.0 - exp(-dist * 0.021 * density);
+  vec3 tint = mix(vec3(0.085, 0.062, 0.058), vec3(0.055, 0.075, 0.105),
+                  clamp(altitude * 0.22, 0.0, 1.0));
+  return mix(col, tint, clamp(f, 0.0, 0.82) * (1.0 - emissive * 0.6));
+}
+
+/* --------------------------------------------------------------- lighting */
+
+float D_GGX(float NoH, float a) {
+  float a2 = a * a;
+  float d = NoH * NoH * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * d * d, 1e-7);
+}
+float V_Smith(float NoV, float NoL, float a) {
+  float a2 = a * a;
+  float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);
+  float gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
+  return 0.5 / max(gv + gl, 1e-7);
+}
+vec3 F_Schlick(vec3 f0, float u) {
+  return f0 + (1.0 - f0) * pow(1.0 - u, 5.0);
+}
+
+/**
+ * 3x3 PCF with a slope-scaled depth bias.
+ *
+ * A constant bias either leaves acne on the crater walls or detaches
+ * shadows at the rim, because the terrain spans nearly vertical cliffs and
+ * near-flat ash shelves in one view. Scaling by tan(acos(NoL)) costs one
+ * extra instruction and fixes both ends.
+ */
+float shadowFactor(vec3 n) {
+  if (uUseShadow == 0) return 1.0;
+  vec3 proj = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
+  if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) return 1.0;
+
+  float NoL = max(dot(n, uSunDir), 0.0);
+  float bias = clamp(0.0016 * tan(acos(clamp(NoL, 0.0, 0.999))), 0.0005, 0.006);
+
+  float sum = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      float d = texture(uShadow, proj.xy + vec2(float(x), float(y)) * uShadowTexel).r;
+      sum += (proj.z - bias) > d ? 0.0 : 1.0;
+    }
+  }
+  return sum / 9.0;
+}
+
+/* ------------------------------------------------------------- materials */
+
+/// Triplanar projection: blends three planar samples by the squared normal,
+/// which keeps cliff faces from smearing the way a single UV set would.
+vec3 triplanarRock(vec3 p, vec3 n, out float rough) {
+  vec3 w = pow(abs(n), vec3(4.0));
+  w /= (w.x + w.y + w.z);
+
+  float fx = fbm(p.yz * 1.7, 4);
+  float fy = fbm(p.xz * 1.7, 4);
+  float fz = fbm(p.xy * 1.7, 4);
+  float f = fx * w.x + fy * w.y + fz * w.z;
+
+  float crack = worley(p.yz * 9.5) * w.x
+              + worley(p.xz * 9.5) * w.y
+              + worley(p.xy * 9.5) * w.z;
+
+  vec3 basalt = vec3(0.105, 0.098, 0.108);
+  vec3 ash    = vec3(0.335, 0.298, 0.252);
+  vec3 scree  = vec3(0.158, 0.146, 0.164);
+
+  float slope = 1.0 - clamp(n.y, 0.0, 1.0);
+  vec3 col = mix(ash, basalt, smoothstep(0.25, 0.62, slope));
+  col = mix(col, scree, smoothstep(0.35, 0.8, f));
+  col *= 0.62 + 0.72 * f;
+  col = mix(col, col * 0.58, smoothstep(0.10, 0.0, crack));
+
+  rough = clamp(0.62 + 0.3 * f - 0.18 * smoothstep(0.1, 0.0, crack), 0.18, 0.97);
+  return col;
+}
+
+/// Fissure moss: only in damp, sheltered, low-slope pockets.
+vec3 mossTint(vec3 base, vec3 p, vec3 n, float moist) {
+  float flat_ = smoothstep(0.55, 0.92, n.y);
+  float blotch = fbm(p.xz * 2.4 + 11.0, 4);
+  float m = flat_ * smoothstep(0.42, 0.78, blotch) * moist;
+  return mix(base, vec3(0.055, 0.115, 0.062), m * 0.75);
+}
+
+/**
+ * Dual-phase flow-map lava.
+ *
+ * A single scrolling UV set visibly resets every cycle. Sampling the same
+ * noise twice at a half-period offset and cross-fading on the sawtooth
+ * hides the reset entirely — the standard trick, and the reason the surface
+ * reads as continuously moving rather than looping.
+ */
+vec3 lavaSurface(vec2 uv, vec3 p, float depth, out float emissive) {
+  vec2 flow = texture(uFlow, uv).xy;
+  float speed = 0.09 + length(flow) * 0.24;
+
+  float phase = fract(uTime * speed);
+  float w = abs(phase * 2.0 - 1.0);
+
+  vec2 d = flow * 0.55;
+  float a = fbm(p.xz * 1.05 - d * phase * 1.4, 5);
+  float b = fbm(p.xz * 1.05 - d * fract(phase + 0.5) * 1.4 + 37.0, 5);
+  float n = mix(a, b, w);
+
+  // Crust: cooled plates riding the melt, cracked along Worley boundaries.
+  float crust = smoothstep(0.42, 0.78, n);
+  float cracks = 1.0 - smoothstep(0.0, 0.11, worley(p.xz * 2.1 - d * phase * 0.9));
+
+  float heat = clamp(depth * 2.4, 0.0, 1.0);
+  heat = mix(heat * 0.45, heat, cracks * 0.8 + 0.2);
+  heat = mix(heat, heat * 0.22, crust * 0.85);
+
+  vec3 cold = vec3(0.075, 0.042, 0.038);
+  vec3 warm = vec3(0.92, 0.26, 0.05);
+  vec3 white = vec3(1.0, 0.82, 0.42);
+  vec3 col = mix(cold, warm, smoothstep(0.05, 0.55, heat));
+  col = mix(col, white, smoothstep(0.62, 1.0, heat));
+
+  emissive = heat;
+  return col;
+}
+
+void main() {
+  vec3 N = normalize(vNormal);
+
+  // Detail normal from the erosion bake, folded in tangent-space-ish.
+  vec4 ero = texture(uErosion, vUv * 9.0);
+  vec3 en = ero.rgb * 2.0 - 1.0;
+  float sediment = ero.a;
+  N = normalize(N + vec3(en.x, 0.0, en.z) * 0.85);
+
+  vec3 V = normalize(uCamPos - vWorld);
+  vec3 L = normalize(uSunDir);
+  vec3 H = normalize(V + L);
+  float NoV = max(dot(N, V), 1e-4);
+  float NoL = max(dot(N, L), 0.0);
+  float NoH = max(dot(N, H), 0.0);
+  float VoH = max(dot(V, H), 0.0);
+
+  float rough;
+  vec3 albedo = triplanarRock(vWorld * 0.5, N, rough);
+  albedo = mossTint(albedo, vWorld * 0.5, N, 0.55);
+  albedo = mix(albedo, albedo * 1.35 + vec3(0.05, 0.04, 0.03), sediment * 0.6);
+
+  // Reinforced dikes read as stacked cut stone.
+  albedo = mix(albedo, vec3(0.19, 0.17, 0.15), vDike * 0.75);
+  rough = mix(rough, 0.82, vDike * 0.6);
+
+  float emissive = 0.0;
+  float lavaMask = smoothstep(0.004, 0.06, vLava);
+  if (lavaMask > 0.001) {
+    float em;
+    vec3 lavaCol = lavaSurface(vUv, vWorld, vLava, em);
+    albedo = mix(albedo, lavaCol, lavaMask);
+    rough = mix(rough, 0.33, lavaMask);
+    emissive = em * lavaMask;
+  }
+
+  // Condensers chill the ground around them: a pale rime creeps outward.
+  albedo = mix(albedo, vec3(0.42, 0.62, 0.72), vPylon * 0.42);
+
+  // Player-placed conduits and carved channels, sampled NEAREST so the tile
+  // edges stay crisp instead of bleeding into their neighbours.
+  vec3 meta = texture(uMeta, vUv).rgb;
+  albedo = mix(albedo, vec3(0.30, 0.20, 0.52), meta.r * 0.55);
+  albedo = mix(albedo, albedo * 0.62, meta.b * 0.5);
+
+  vec3 f0 = vec3(0.035);
+  float a = max(rough * rough, 0.002);
+  float shadow = shadowFactor(N);
+
+  vec3 spec = F_Schlick(f0, VoH) * D_GGX(NoH, a) * V_Smith(NoV, NoL, a);
+  vec3 sun = vec3(1.0, 0.84, 0.62) * 3.4;
+  vec3 direct = (albedo / PI + spec) * sun * NoL * shadow;
+
+  // Cheap two-band ambient: cool sky above, warm bounce from the lava below.
+  float up = N.y * 0.5 + 0.5;
+  vec3 sky = vec3(0.17, 0.23, 0.33) * up;
+  vec3 bounce = vec3(0.22, 0.07, 0.02) * (1.0 - up) * (0.35 + emissive * 2.2);
+  vec3 ambient = albedo * (sky + bounce);
+
+  // Rim light picks the silhouette off the fog.
+  float rim = pow(1.0 - NoV, 3.2) * 0.4;
+
+  vec3 col = direct + ambient + albedo * rim * vec3(0.5, 0.42, 0.55);
+  col += vec3(1.0, 0.38, 0.1) * emissive * 2.6;
+  col = applyFog(col, vWorld, uCamPos, emissive);
+
+  oColor = vec4(col, 1.0);
+
+  // Debug channels, written once so the inspector costs no extra geometry.
+  vec3 aux = vec3(0.0);
+  if (uDebugMode == 1) aux = N * 0.5 + 0.5;
+  else if (uDebugMode == 2) aux = vec3(texture(uFlow, vUv).xy * 0.5 + 0.5, 0.35);
+  else if (uDebugMode == 3) aux = vec3(sediment);
+  else if (uDebugMode == 4) {
+    vec3 proj = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
+    aux = vec3(texture(uShadow, proj.xy).r);
+  }
+  oAux = vec4(aux, 1.0);
+}`;
+
+/* -------------------------------------------------------------------------
+ * Pass 3 — GPU-instanced world props
+ * ---------------------------------------------------------------------- */
+
+const VS_PROP = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNrm;
+layout(location = 3) in vec4 aInstPos;    // xyz world, w scale
+layout(location = 4) in vec4 aInstTint;   // rgb tint, a kind
+
+uniform mat4 uViewProj;
+uniform mat4 uLightVP;
+uniform float uMeshH;                     // model-space height of this class
+
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vTint;
+out float vKind;
+out float vUp;                            // 0 at the base, 1 at the crown
+out vec4 vLightPos;
+
+void main() {
+  vWorld = aPos * aInstPos.w + aInstPos.xyz;
+  vNormal = aNrm;
+  vTint = aInstTint.rgb;
+  vKind = aInstTint.a;
+  vUp = clamp(aPos.y / max(uMeshH, 1e-4), 0.0, 1.0);
+  vLightPos = uLightVP * vec4(vWorld, 1.0);
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
+}`;
+
+const FS_PROP = `#version 300 es
+precision highp float;
+${GLSL_COMMON}
+
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vTint;
+in float vKind;
+in float vUp;
+in vec4 vLightPos;
+
+uniform sampler2D uShadow;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+uniform float uShadowTexel;
+uniform int uUseShadow;
+uniform int uUseFog;
+uniform int uDebugMode;
+
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec4 oAux;
+
+vec3 applyFog(vec3 col, vec3 world, vec3 camPos, float emissive) {
+  if (uUseFog == 0) return col;
+  float dist = length(camPos - world);
+  float density = exp(-max(world.y, 0.0) * 0.34);
+  float f = 1.0 - exp(-dist * 0.021 * density);
+  vec3 tint = mix(vec3(0.085, 0.062, 0.058), vec3(0.055, 0.075, 0.105),
+                  clamp(max(world.y, 0.0) * 0.22, 0.0, 1.0));
+  return mix(col, tint, clamp(f, 0.0, 0.82) * (1.0 - emissive * 0.6));
+}
+
+float shadowFactor(vec3 n) {
+  if (uUseShadow == 0) return 1.0;
+  vec3 proj = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
+  if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) return 1.0;
+  float NoL = max(dot(n, uSunDir), 0.0);
+  float bias = clamp(0.0022 * tan(acos(clamp(NoL, 0.0, 0.999))), 0.0008, 0.008);
+  float sum = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      float d = texture(uShadow, proj.xy + vec2(float(x), float(y)) * uShadowTexel).r;
+      sum += (proj.z - bias) > d ? 0.0 : 1.0;
+    }
+  }
+  return sum / 9.0;
+}
+
+void main() {
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(uCamPos - vWorld);
+  vec3 L = normalize(uSunDir);
+  vec3 H = normalize(V + L);
+  float NoL = max(dot(N, L), 0.0);
+  float NoH = max(dot(N, H), 0.0);
+
+  vec3 albedo = vTint;
+  float rough = 0.55;
+  float emissive = 0.0;
+
+  // kind: 0 dike, 1 condenser, 2 conduit, 3 spire, 4 cooled crystal
+  if (vKind < 0.5) {
+    albedo *= 0.78 + 0.35 * fbm(vWorld.xz * 6.0, 3);
+    rough = 0.86;
+  } else if (vKind < 1.5) {
+    // Condenser: brushed metal shell with a pulsing coolant core.
+    float pulse = 0.5 + 0.5 * sin(uTime * 2.1 + vWorld.x * 3.0);
+    emissive = (0.35 + 0.4 * pulse) * smoothstep(0.1, 0.45, abs(N.y));
+    albedo = mix(albedo, vec3(0.55, 0.86, 0.98), emissive * 0.5);
+    rough = 0.26;
+  } else if (vKind < 2.5) {
+    emissive = 0.55 + 0.3 * sin(uTime * 3.4 + vWorld.z * 2.0);
+    rough = 0.4;
+  } else if (vKind < 3.5) {
+    // Relay spire. The shaft is dark andesite regardless of condition; only
+    // the crown reports integrity, so a damaged spire reads as a dimming
+    // beacon rather than a differently coloured tower.
+    float integrity = vTint.g;
+    float crown = smoothstep(0.58, 0.92, vUp);
+    albedo = mix(vec3(0.085, 0.080, 0.090), vec3(0.42, 0.30, 0.16), crown * 0.7);
+    float flicker = 0.82 + 0.18 * sin(uTime * (1.4 + integrity * 2.0) + vWorld.x);
+    emissive = crown * integrity * integrity * 1.5 * flicker;
+    albedo = mix(albedo, vec3(1.0, 0.72, 0.30), crown * integrity * 0.5);
+    rough = mix(0.74, 0.35, crown);
+  } else {
+    albedo *= 1.15;
+    rough = 0.18;
+    emissive = 0.08;
+  }
+
+  float a = max(rough * rough, 0.002);
+  float NoV = max(dot(N, V), 1e-4);
+  float a2 = a * a;
+  float d = NoH * NoH * (a2 - 1.0) + 1.0;
+  float D = a2 / max(PI * d * d, 1e-7);
+  float Vis = 0.5 / max(
+    NoL * sqrt(NoV * NoV * (1.0 - a2) + a2) + NoV * sqrt(NoL * NoL * (1.0 - a2) + a2), 1e-7);
+  vec3 F = vec3(0.04) + (1.0 - vec3(0.04)) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+
+  float shadow = shadowFactor(N);
+  vec3 sun = vec3(1.0, 0.84, 0.62) * 3.4;
+  vec3 col = (albedo / PI + F * D * Vis) * sun * NoL * shadow;
+  col += albedo * (vec3(0.15, 0.20, 0.28) * (N.y * 0.5 + 0.5) + vec3(0.2, 0.06, 0.02) * 0.4);
+  col += albedo * emissive * 2.4;
+  col = applyFog(col, vWorld, uCamPos, emissive);
+
+  oColor = vec4(col, 1.0);
+
+  vec3 aux = vec3(0.0);
+  if (uDebugMode == 1) aux = N * 0.5 + 0.5;
+  else if (uDebugMode == 3) aux = vec3(0.12);
+  else if (uDebugMode == 4) {
+    vec3 proj = vLightPos.xyz / vLightPos.w * 0.5 + 0.5;
+    aux = vec3(texture(uShadow, proj.xy).r);
+  }
+  oAux = vec4(aux, 1.0);
+}`;
+
+/* -------------------------------------------------------------------------
+ * Ember and ash particles — pooled ring buffer, zero per-frame allocation
+ * ---------------------------------------------------------------------- */
+
+const VS_PARTICLE = `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aPos;    // xyz world, w life 0..1
+layout(location = 1) in vec4 aData;   // rgb tint, a size
+uniform mat4 uViewProj;
+uniform float uPixelRatio;
+out vec3 vTint;
+out float vLife;
+void main() {
+  vTint = aData.rgb;
+  vLife = aPos.w;
+  vec4 clip = uViewProj * vec4(aPos.xyz, 1.0);
+  gl_Position = clip;
+  gl_PointSize = clamp(aData.a * uPixelRatio * 240.0 / max(clip.w, 0.4), 1.0, 22.0 * uPixelRatio);
+}`;
+
+const FS_PARTICLE = `#version 300 es
+precision highp float;
+in vec3 vTint;
+in float vLife;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec4 oAux;
+void main() {
+  vec2 d = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(d, d);
+  if (r2 > 1.0) discard;
+  float a = (1.0 - r2) * (1.0 - r2) * vLife;
+  oColor = vec4(vTint * a * 1.6, a);
+  oAux = vec4(0.0, 0.0, 0.0, 1.0);
+}`;
+
+/* -------------------------------------------------------------------------
+ * Pass 4 — bright pass and separable blur
+ * ---------------------------------------------------------------------- */
+
+const FS_BRIGHT = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrc;
+uniform float uThreshold;
+out vec4 oColor;
+void main() {
+  vec3 c = texture(uSrc, vUv).rgb;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float k = max(l - uThreshold, 0.0) / max(l, 1e-4);
+  oColor = vec4(c * k, 1.0);
+}`;
+
+const FS_BLUR = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uSrc;
+uniform vec2 uDir;
+out vec4 oColor;
+
+/// Nine-tap gaussian, separable. Two passes per mip level.
+void main() {
+  float w[5];
+  w[0] = 0.227027; w[1] = 0.194595; w[2] = 0.121622; w[3] = 0.054054; w[4] = 0.016216;
+  vec3 sum = texture(uSrc, vUv).rgb * w[0];
+  for (int i = 1; i < 5; i++) {
+    vec2 o = uDir * float(i);
+    sum += texture(uSrc, vUv + o).rgb * w[i];
+    sum += texture(uSrc, vUv - o).rgb * w[i];
+  }
+  oColor = vec4(sum, 1.0);
+}`;
+
+/* -------------------------------------------------------------------------
+ * Pass 5 — fog, tone map, debug inspector
+ * ---------------------------------------------------------------------- */
+
+const FS_COMPOSITE = `#version 300 es
+precision highp float;
+${GLSL_COMMON}
+in vec2 vUv;
+
+uniform sampler2D uScene;
+uniform sampler2D uAux;
+uniform sampler2D uBloom;
+uniform sampler2D uDepth;
+uniform float uTime;
+uniform float uBloomAmount;
+uniform int uUseFog;
+uniform int uDebugMode;
+uniform vec2 uResolution;
+out vec4 oColor;
+
+/// ACES filmic approximation (Narkowicz). Cheap, and it rolls the lava
+/// highlights off instead of clipping them to flat white.
+vec3 aces(vec3 x) {
+  const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+void main() {
+  // Debug views bypass the whole grade: an inspector that tone-maps its
+  // own output is useless for reading actual buffer values.
+  if (uDebugMode == 1 || uDebugMode == 2 || uDebugMode == 3 || uDebugMode == 4) {
+    oColor = vec4(texture(uAux, vUv).rgb, 1.0);
+    return;
+  }
+
+  vec3 col = texture(uScene, vUv).rgb;
+
+  if (uUseFog == 1) {
+    // The volumetric term lives in the terrain and prop shaders, where world
+    // position is available. All that is left here is a thin aerial veil on
+    // the most distant depth, which keeps the far rim from reading as a
+    // cut-out pasted on the background.
+    float d = texture(uDepth, vUv).r;
+    float far = smoothstep(0.986, 1.0, d);
+    col = mix(col, vec3(0.042, 0.052, 0.072), far * 0.55);
+  }
+
+  col += texture(uBloom, vUv).rgb * uBloomAmount;
+
+  // Slight chromatic split at the edges, then grade.
+  vec2 off = (vUv - 0.5) * 0.0022;
+  col.r = mix(col.r, texture(uScene, vUv + off).r + texture(uBloom, vUv + off).r * uBloomAmount, 0.5);
+  col.b = mix(col.b, texture(uScene, vUv - off).b + texture(uBloom, vUv - off).b * uBloomAmount, 0.5);
+
+  col = aces(col * 1.18);
+
+  float v = 1.0 - dot(vUv - 0.5, vUv - 0.5) * 0.85;
+  col *= clamp(v, 0.0, 1.0);
+
+  // Faint grain keeps the dark gradients from banding on 8-bit displays.
+  col += (hash21(vUv * uResolution + fract(uTime)) - 0.5) * 0.016;
+
+  oColor = vec4(col, 1.0);
+}`;
+
+const FS_WIREFRAME = `#version 300 es
+precision highp float;
+layout(location = 0) out vec4 oColor;
+layout(location = 1) out vec4 oAux;
+void main() {
+  oColor = vec4(0.18, 0.72, 0.85, 1.0);
+  oAux = vec4(0.18, 0.72, 0.85, 1.0);
+}`;
+
+/* =========================================================================
+ * 2. Minimal linear algebra — column-major mat4, written out rather than
+ *    imported. Six functions is cheaper than a dependency.
+ * ========================================================================= */
+
+const M4 = {
+  ident: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+
+  perspective(fovY, aspect, near, far) {
+    const f = 1 / Math.tan(fovY / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, 2 * far * near * nf, 0,
+    ]);
+  },
+
+  ortho(l, r, b, t, n, f) {
+    return new Float32Array([
+      2 / (r - l), 0, 0, 0,
+      0, 2 / (t - b), 0, 0,
+      0, 0, -2 / (f - n), 0,
+      -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n), 1,
+    ]);
+  },
+
+  lookAt(eye, at, up) {
+    let zx = eye[0] - at[0], zy = eye[1] - at[1], zz = eye[2] - at[2];
+    let zl = Math.hypot(zx, zy, zz) || 1;
+    zx /= zl; zy /= zl; zz /= zl;
+    let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx;
+    let xl = Math.hypot(xx, xy, xz) || 1;
+    xx /= xl; xy /= xl; xz /= xl;
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+      1,
+    ]);
+  },
+
+  mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1]
+                     + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      }
+    }
+    return o;
+  },
+};
+
+/* =========================================================================
+ * 3. GL bootstrap
+ * ========================================================================= */
+
+const canvas = document.getElementById('gl');
+const fatal = document.getElementById('fatal');
+const fatalMsg = document.getElementById('fatalMsg');
+
+/** @type {WebGL2RenderingContext|null} */
+let gl = null;
+try {
+  gl = canvas.getContext('webgl2', {
+    antialias: false,            // resolved by the composite pass instead
+    alpha: false,
+    depth: true,
+    stencil: false,
+    powerPreference: 'high-performance',
+    preserveDrawingBuffer: true, // so CAPTURE PNG can read the frame back
+  });
+} catch (e) { /* handled below */ }
+
+if (!gl) {
+  const probe = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+  fatalMsg.textContent = probe
+    ? 'This browser reports WebGL 1 but not WebGL 2. The engine needs GLSL ES 3.00, multiple render targets and instanced drawing, which WebGL 1 does not guarantee.'
+    : 'No WebGL context of any version is available. Hardware acceleration is most likely disabled.';
+  fatal.classList.add('show');
+}
+
+/** Float render targets are optional in WebGL2; the bake degrades without them. */
+const EXT_FLOAT = gl ? gl.getExtension('EXT_color_buffer_float') : null;
+const EXT_LINEAR = gl ? gl.getExtension('OES_texture_float_linear') : null;
+const EXT_ANISO = gl ? (gl.getExtension('EXT_texture_filter_anisotropic')) : null;
+const DBG_RENDERER = gl ? gl.getExtension('WEBGL_debug_renderer_info') : null;
+
+/* ------------------------------------------------------------- utilities */
+
+const glState = { draws: 0, instances: 0, vram: 0 };
+
+function compile(type, src, label) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(sh) || '';
+    // Point at the offending line rather than dumping 300 lines of GLSL.
+    const m = /ERROR:\s*\d+:(\d+)/.exec(log);
+    let ctx = '';
+    if (m) {
+      const lines = src.split('\n');
+      const n = parseInt(m[1], 10);
+      ctx = '\n' + lines.slice(Math.max(0, n - 3), n + 2)
+        .map((l, i) => `${Math.max(1, n - 2) + i}| ${l}`).join('\n');
+    }
+    throw new Error(`[${label}] shader compile failed:\n${log}${ctx}`);
+  }
+  return sh;
+}
+
+function program(vsSrc, fsSrc, label) {
+  const p = gl.createProgram();
+  const vs = compile(gl.VERTEX_SHADER, vsSrc, label + ':vs');
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc, label + ':fs');
+  gl.attachShader(p, vs);
+  gl.attachShader(p, fs);
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(`[${label}] program link failed:\n${gl.getProgramInfoLog(p)}`);
+  }
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+
+  // Cache uniform locations up front; getUniformLocation in the draw loop is
+  // a string lookup per call and shows up in a profile immediately.
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const info = gl.getActiveUniform(p, i);
+    const name = info.name.replace(/\[0\]$/, '');
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u, label };
+}
+
+function texture(w, h, opts = {}) {
+  const {
+    internal = gl.RGBA8, format = gl.RGBA, type = gl.UNSIGNED_BYTE,
+    filter = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE, data = null,
+  } = opts;
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  const bytes = w * h * (type === gl.UNSIGNED_BYTE ? 4 : type === gl.HALF_FLOAT ? 8 : 16);
+  glState.vram += bytes;
+  return { tex: t, w, h, bytes };
+}
+
+function framebuffer(attachments, depthTex = null) {
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  const bufs = [];
+  attachments.forEach((a, i) => {
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, a.tex, 0);
+    bufs.push(gl.COLOR_ATTACHMENT0 + i);
+  });
+  if (bufs.length) gl.drawBuffers(bufs);
+  else { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
+  if (depthTex) {
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depthTex.tex, 0);
+  }
+  const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (st !== gl.FRAMEBUFFER_COMPLETE) {
+    throw new Error(`framebuffer incomplete: 0x${st.toString(16)}`);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return fb;
+}
+
+function bindTex(prog, name, unit, tex) {
+  const loc = prog.u[name];
+  if (loc === undefined || loc === null) return;
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniform1i(loc, unit);
+}
+
+/* =========================================================================
+ * 4. Geometry
+ * ========================================================================= */
+
+/**
+ * Heightfield mesh. Vertices carry only a normalised grid coordinate; the
+ * vertex shader samples the authoritative 32x32 state texture and displaces.
+ * That keeps the per-tick upload at 4 KB instead of re-streaming 16k
+ * vertices, and means the CPU never touches vertex memory after startup.
+ */
+function buildHeightfield(res) {
+  const verts = new Float32Array(res * res * 2);
+  let k = 0;
+  for (let y = 0; y < res; y++) {
+    for (let x = 0; x < res; x++) {
+      verts[k++] = x / (res - 1);
+      verts[k++] = y / (res - 1);
+    }
+  }
+  const quads = (res - 1) * (res - 1);
+  const idx = new Uint32Array(quads * 6);
+  let j = 0;
+  for (let y = 0; y < res - 1; y++) {
+    for (let x = 0; x < res - 1; x++) {
+      const a = y * res + x, b = a + 1, c = a + res, d = c + 1;
+      idx[j++] = a; idx[j++] = c; idx[j++] = b;
+      idx[j++] = b; idx[j++] = c; idx[j++] = d;
+    }
+  }
+  // A separate line index set for the wireframe inspector view.
+  const lines = new Uint32Array(quads * 4);
+  let m = 0;
+  for (let y = 0; y < res - 1; y++) {
+    for (let x = 0; x < res - 1; x++) {
+      const a = y * res + x;
+      lines[m++] = a; lines[m++] = a + 1;
+      lines[m++] = a; lines[m++] = a + res;
+    }
+  }
+  return { verts, idx, lines, count: idx.length, lineCount: lines.length };
+}
+
+/** Indexed box with flat per-face normals. */
+function buildBox(w, h, d, yOffset = 0) {
+  const hx = w / 2, hz = d / 2;
+  const P = [], N = [], I = [];
+  const faces = [
+    { n: [0, 1, 0], v: [[-hx, h, -hz], [hx, h, -hz], [hx, h, hz], [-hx, h, hz]] },
+    { n: [0, -1, 0], v: [[-hx, 0, hz], [hx, 0, hz], [hx, 0, -hz], [-hx, 0, -hz]] },
+    { n: [0, 0, 1], v: [[-hx, 0, hz], [hx, 0, hz], [hx, h, hz], [-hx, h, hz]] },
+    { n: [0, 0, -1], v: [[hx, 0, -hz], [-hx, 0, -hz], [-hx, h, -hz], [hx, h, -hz]] },
+    { n: [1, 0, 0], v: [[hx, 0, hz], [hx, 0, -hz], [hx, h, -hz], [hx, h, hz]] },
+    { n: [-1, 0, 0], v: [[-hx, 0, -hz], [-hx, 0, hz], [-hx, h, hz], [-hx, h, -hz]] },
+  ];
+  for (const f of faces) {
+    const base = P.length / 3;
+    for (const v of f.v) { P.push(v[0], v[1] + yOffset, v[2]); N.push(...f.n); }
+    I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return { pos: new Float32Array(P), nrm: new Float32Array(N), idx: new Uint16Array(I) };
+}
+
+/** Tapered prism — spires, condenser housings, conduit pylons. */
+function buildPrism(sides, rBottom, rTop, height, yOffset = 0) {
+  const P = [], N = [], I = [];
+  for (let i = 0; i < sides; i++) {
+    const a0 = (i / sides) * Math.PI * 2;
+    const a1 = ((i + 1) / sides) * Math.PI * 2;
+    const c0 = Math.cos(a0), s0 = Math.sin(a0);
+    const c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const mid = (a0 + a1) / 2;
+    const nx = Math.cos(mid), nz = Math.sin(mid);
+    // Tilt the side normal by the taper so lighting reads the cone angle.
+    const slope = (rBottom - rTop) / Math.max(height, 1e-4);
+    const nl = Math.hypot(1, slope);
+    const base = P.length / 3;
+    P.push(c0 * rBottom, yOffset, s0 * rBottom);
+    P.push(c1 * rBottom, yOffset, s1 * rBottom);
+    P.push(c1 * rTop, yOffset + height, s1 * rTop);
+    P.push(c0 * rTop, yOffset + height, s0 * rTop);
+    for (let q = 0; q < 4; q++) N.push(nx / nl, slope / nl, nz / nl);
+    I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  // Cap.
+  const capBase = P.length / 3;
+  P.push(0, yOffset + height, 0); N.push(0, 1, 0);
+  for (let i = 0; i <= sides; i++) {
+    const a = (i / sides) * Math.PI * 2;
+    P.push(Math.cos(a) * rTop, yOffset + height, Math.sin(a) * rTop);
+    N.push(0, 1, 0);
+  }
+  for (let i = 0; i < sides; i++) I.push(capBase, capBase + 1 + i, capBase + 2 + i);
+  return { pos: new Float32Array(P), nrm: new Float32Array(N), idx: new Uint16Array(I) };
+}
+
+/** Octahedron — cooled obsidian crystals. */
+function buildOcta(r, h) {
+  const P = [], N = [], I = [];
+  const top = [0, h, 0], bot = [0, -h * 0.4, 0];
+  const ring = [[r, 0, 0], [0, 0, r], [-r, 0, 0], [0, 0, -r]];
+  for (let i = 0; i < 4; i++) {
+    const a = ring[i], b = ring[(i + 1) % 4];
+    for (const tri of [[top, a, b], [bot, b, a]]) {
+      const base = P.length / 3;
+      const ux = tri[1][0] - tri[0][0], uy = tri[1][1] - tri[0][1], uz = tri[1][2] - tri[0][2];
+      const vx = tri[2][0] - tri[0][0], vy = tri[2][1] - tri[0][1], vz = tri[2][2] - tri[0][2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      for (const v of tri) { P.push(v[0], v[1], v[2]); N.push(nx, ny, nz); }
+      I.push(base, base + 1, base + 2);
+    }
+  }
+  return { pos: new Float32Array(P), nrm: new Float32Array(N), idx: new Uint16Array(I) };
+}
+
+/* =========================================================================
+ * 5. World constants
+ * ========================================================================= */
+
+const WORLD = 16.0;                      // caldera spans 16 world units
+const TILE = WORLD / GRID;
+const HEIGHT_SCALE = 7.4 / 255;          // byte heights -> world units (exaggerated; see note)
+const MESH_RES = 161;                    // 161^2 verts over 32 tiles
+const SHADOW_SIZE = 2048;
+const SUN = (() => {
+  // Low, late-afternoon sun: raking light is what makes a heightfield legible.
+  const v = [0.66, 0.43, 0.33];
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return [v[0] / l, v[1] / l, v[2] / l];
+})();
+
+/** Tile index -> world position of the tile centre, at a given surface height. */
+function tileToWorld(tile, h) {
+  const x = tile % GRID, y = (tile / GRID) | 0;
+  return [
+    ((x + 0.5) / GRID - 0.5) * WORLD,
+    h * HEIGHT_SCALE,
+    ((y + 0.5) / GRID - 0.5) * WORLD,
+  ];
+}
+
+/* =========================================================================
+ * 6. Renderer
+ * ========================================================================= */
+
+const R = {
+  ready: false,
+  progs: {}, vaos: {}, bufs: {}, tex: {}, fbo: {},
+  width: 0, height: 0, dpr: 1,
+  debugMode: 0,            // 0 beauty, 1 normals, 2 flow, 3 sediment, 4 shadow, 5 wireframe
+  useShadow: true, useBloom: true, useFog: true, useParticles: true,
+  erosionBaked: false,
+};
+
+/** Instance capacity per prop class. Buffers are allocated once and reused. */
+const PROP_CAP = { dike: 1024, condenser: 256, conduit: 256, spire: 16, crystal: 512 };
+const PARTICLE_CAP = 2048;
+
+function initRenderer() {
+  R.progs.erosionSeed = program(VS_QUAD, FS_EROSION_SEED, 'erosion-seed');
+  R.progs.erosionStep = program(VS_QUAD, FS_EROSION_STEP, 'erosion-step');
+  R.progs.erosionResolve = program(VS_QUAD, FS_EROSION_RESOLVE, 'erosion-resolve');
+  R.progs.shadowTerrain = program(VS_SHADOW_TERRAIN, FS_SHADOW, 'shadow-terrain');
+  R.progs.shadowProp = program(VS_SHADOW_INSTANCED, FS_SHADOW, 'shadow-prop');
+  R.progs.terrain = program(VS_TERRAIN, FS_TERRAIN, 'terrain');
+  R.progs.wire = program(VS_TERRAIN, FS_WIREFRAME, 'wireframe');
+  R.progs.prop = program(VS_PROP, FS_PROP, 'prop');
+  R.progs.particle = program(VS_PARTICLE, FS_PARTICLE, 'particle');
+  R.progs.bright = program(VS_QUAD, FS_BRIGHT, 'bright');
+  R.progs.blur = program(VS_QUAD, FS_BLUR, 'blur');
+  R.progs.composite = program(VS_QUAD, FS_COMPOSITE, 'composite');
+
+  /* ---- fullscreen triangle-pair ---- */
+  R.bufs.quad = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.bufs.quad);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+  R.vaos.quad = gl.createVertexArray();
+  gl.bindVertexArray(R.vaos.quad);
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.bufs.quad);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindVertexArray(null);
+
+  /* ---- heightfield ---- */
+  const hf = buildHeightfield(MESH_RES);
+  R.terrainCount = hf.count;
+  R.terrainLineCount = hf.lineCount;
+  R.bufs.hfVert = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.bufs.hfVert);
+  gl.bufferData(gl.ARRAY_BUFFER, hf.verts, gl.STATIC_DRAW);
+  R.bufs.hfIdx = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, R.bufs.hfIdx);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, hf.idx, gl.STATIC_DRAW);
+  R.bufs.hfLines = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, R.bufs.hfLines);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, hf.lines, gl.STATIC_DRAW);
+
+  R.vaos.terrain = gl.createVertexArray();
+  gl.bindVertexArray(R.vaos.terrain);
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.bufs.hfVert);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, R.bufs.hfIdx);
+  gl.bindVertexArray(null);
+
+  R.vaos.terrainWire = gl.createVertexArray();
+  gl.bindVertexArray(R.vaos.terrainWire);
+  gl.bindBuffer(gl.ARRAY_BUFFER, R.bufs.hfVert);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, R.bufs.hfLines);
+  gl.bindVertexArray(null);
+
+  /* ---- instanced prop classes ---- */
+  const meshes = {
+    dike:      buildBox(TILE * 0.86, TILE * 0.5, TILE * 0.86),
+    condenser: buildPrism(6, TILE * 0.3, TILE * 0.17, TILE * 1.3),
+    conduit:   buildPrism(8, TILE * 0.2, TILE * 0.3, TILE * 1.7),
+    spire:     buildPrism(7, TILE * 0.34, TILE * 0.1, TILE * 3.0),
+    crystal:   buildOcta(TILE * 0.22, TILE * 0.5),
+  };
+
+  // Model-space height per class, so the prop shader can tell a crown from
+  // a base without a second attribute.
+  R.meshHeight = {
+    dike: TILE * 0.5, condenser: TILE * 1.3, conduit: TILE * 1.7,
+    spire: TILE * 3.0, crystal: TILE * 0.5,
+  };
+
+  R.props = {};
+  for (const [name, mesh] of Object.entries(meshes)) {
+    const cap = PROP_CAP[name];
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+
+    const pb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.pos, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+    const nb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, nb);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.nrm, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+    // Per-instance transform and tint. Allocated at capacity once; the frame
+    // loop only ever calls bufferSubData over the live prefix, so there is
+    // no reallocation and no garbage.
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, ib);
+    gl.bufferData(gl.ARRAY_BUFFER, cap * 8 * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 32, 16);
+    gl.vertexAttribDivisor(4, 1);
+
+    const eb = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
+
+    gl.bindVertexArray(null);
+    R.props[name] = {
+      vao, instBuf: ib, count: mesh.idx.length, cap,
+      data: new Float32Array(cap * 8), live: 0,
+    };
+  }
+
+  /* ---- particle ring buffer ---- */
+  {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const pb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+    gl.bufferData(gl.ARRAY_BUFFER, PARTICLE_CAP * 8 * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+    gl.bindVertexArray(null);
+    R.particleVao = vao;
+    R.particleBuf = pb;
+    R.particleData = new Float32Array(PARTICLE_CAP * 8);
+  }
+
+  /* ---- simulation state textures ---- */
+  // LINEAR: interpolated across the heightfield for a smooth surface.
+  R.tex.sim = texture(GRID, GRID, { filter: gl.LINEAR });
+  // NEAREST: flags must not bleed between tiles.
+  R.tex.meta = texture(GRID, GRID, { filter: gl.NEAREST });
+  R.simPixels = new Uint8Array(GRID * GRID * 4);
+  R.metaPixels = new Uint8Array(GRID * GRID * 4);
+
+  /* ---- erosion bake targets ---- */
+  const EK = EXT_FLOAT
+    ? { internal: gl.RGBA16F, type: gl.HALF_FLOAT, filter: EXT_LINEAR ? gl.LINEAR : gl.NEAREST }
+    : { internal: gl.RGBA8, type: gl.UNSIGNED_BYTE, filter: gl.LINEAR };
+  const EROSION_RES = 512;
+  R.tex.eroA = texture(EROSION_RES, EROSION_RES, EK);
+  R.tex.eroB = texture(EROSION_RES, EROSION_RES, EK);
+  R.tex.flowA = texture(EROSION_RES, EROSION_RES, EK);
+  R.tex.flowB = texture(EROSION_RES, EROSION_RES, EK);
+  R.tex.erosion = texture(EROSION_RES, EROSION_RES, { filter: gl.LINEAR, wrap: gl.REPEAT });
+  R.fbo.eroA = framebuffer([R.tex.eroA, R.tex.flowA]);
+  R.fbo.eroB = framebuffer([R.tex.eroB, R.tex.flowB]);
+  R.fbo.erosionResolve = framebuffer([R.tex.erosion]);
+  R.erosionRes = EROSION_RES;
+
+  /* ---- shadow map ---- */
+  R.tex.shadow = texture(SHADOW_SIZE, SHADOW_SIZE, {
+    internal: gl.DEPTH_COMPONENT24, format: gl.DEPTH_COMPONENT,
+    type: gl.UNSIGNED_INT, filter: gl.NEAREST,
+  });
+  R.fbo.shadow = framebuffer([], R.tex.shadow);
+
+  R.ready = true;
+}
+
+/* ----------------------------------------------------------- resolution */
+
+function resize() {
+  // Clamp DPR to 2: a 3x Retina buffer triples the fragment load for a
+  // difference nobody can see at this viewing distance.
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (w === R.width && h === R.height && dpr === R.dpr) return;
+
+  R.width = w; R.height = h; R.dpr = dpr;
+  canvas.width = w; canvas.height = h;
+
+  for (const k of ['scene', 'aux', 'depth', 'bright', 'blurA', 'blurB']) {
+    if (R.tex[k]) { gl.deleteTexture(R.tex[k].tex); glState.vram -= R.tex[k].bytes; }
+  }
+  for (const k of ['scene', 'bright', 'blurA', 'blurB']) {
+    if (R.fbo[k]) gl.deleteFramebuffer(R.fbo[k]);
+  }
+
+  const HDR = EXT_FLOAT
+    ? { internal: gl.RGBA16F, type: gl.HALF_FLOAT, filter: gl.LINEAR }
+    : { internal: gl.RGBA8, type: gl.UNSIGNED_BYTE, filter: gl.LINEAR };
+
+  R.tex.scene = texture(w, h, HDR);
+  R.tex.aux = texture(w, h, { filter: gl.LINEAR });
+  R.tex.depth = texture(w, h, {
+    internal: gl.DEPTH_COMPONENT24, format: gl.DEPTH_COMPONENT,
+    type: gl.UNSIGNED_INT, filter: gl.NEAREST,
+  });
+  R.fbo.scene = framebuffer([R.tex.scene, R.tex.aux], R.tex.depth);
+
+  // Bloom chain at quarter resolution: the blur is wide enough that the
+  // extra sharpness of a full-res pyramid is invisible and costs 4x.
+  const bw = Math.max(1, w >> 2), bh = Math.max(1, h >> 2);
+  R.tex.bright = texture(bw, bh, HDR);
+  R.tex.blurA = texture(bw, bh, HDR);
+  R.tex.blurB = texture(bw, bh, HDR);
+  R.fbo.bright = framebuffer([R.tex.bright]);
+  R.fbo.blurA = framebuffer([R.tex.blurA]);
+  R.fbo.blurB = framebuffer([R.tex.blurB]);
+  R.bloomW = bw; R.bloomH = bh;
+}
+
+/* =========================================================================
+ * 7. Render passes
+ * ========================================================================= */
+
+function drawQuad() {
+  gl.bindVertexArray(R.vaos.quad);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  glState.draws++;
+}
+
+/**
+ * Pass 0 — hydraulic erosion bake.
+ *
+ * Runs once per seed, not per frame. Ping-pongs a pair of MRT targets for
+ * `iterations` steps, then resolves to a normal + sediment map the terrain
+ * shader samples every frame. The whole bake is a few milliseconds and its
+ * output never changes until the seed does, so the cost amortises to zero.
+ */
+function bakeErosion(seedU32, iterations = 48) {
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.viewport(0, 0, R.erosionRes, R.erosionRes);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.eroA);
+  gl.useProgram(R.progs.erosionSeed.p);
+  gl.uniform1f(R.progs.erosionSeed.u.uSeed, (seedU32 % 100000) / 1000);
+  drawQuad();
+
+  let src = 'A', dst = 'B';
+  const texel = 1 / R.erosionRes;
+  const stepProg = R.progs.erosionStep;
+  gl.useProgram(stepProg.p);
+  gl.uniform2f(stepProg.u.uTexel, texel, texel);
+
+  for (let i = 0; i < iterations; i++) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo['ero' + dst]);
+    bindTex(stepProg, 'uField', 0, R.tex['ero' + src].tex);
+    bindTex(stepProg, 'uFlow', 1, R.tex['flow' + src].tex);
+    gl.uniform1f(stepProg.u.uStep, i);
+    drawQuad();
+    const t = src; src = dst; dst = t;
+  }
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.erosionResolve);
+  gl.useProgram(R.progs.erosionResolve.p);
+  bindTex(R.progs.erosionResolve, 'uField', 0, R.tex['ero' + src].tex);
+  gl.uniform2f(R.progs.erosionResolve.u.uTexel, texel, texel);
+  drawQuad();
+
+  // The surviving flow target feeds the lava advection direction.
+  R.flowTex = R.tex['flow' + src].tex;
+  gl.bindTexture(gl.TEXTURE_2D, R.tex.erosion.tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  R.erosionBaked = true;
+}
+
+/** Light-space matrix. Orthographic, fitted to the caldera's bounding box. */
+function lightViewProj() {
+  const d = WORLD * 1.25;
+  const eye = [SUN[0] * d, SUN[1] * d, SUN[2] * d];
+  const view = M4.lookAt(eye, [0, WORLD * 0.07, 0], [0, 1, 0]);
+  const half = WORLD * 0.82;
+  const proj = M4.ortho(-half, half, -half, half, 0.1, d * 2.4);
+  return M4.mul(proj, view);
+}
+
+/** Pass 1 — directional shadow map. */
+function renderShadow(lightVP) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.shadow);
+  gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+
+  // Front-face culling in the depth pass moves peter-panning to the
+  // backfaces, where the slope-scaled bias can absorb it.
+  gl.enable(gl.CULL_FACE);
+  gl.cullFace(gl.FRONT);
+
+  const sp = R.progs.shadowTerrain;
+  gl.useProgram(sp.p);
+  gl.uniformMatrix4fv(sp.u.uLightVP, false, lightVP);
+  gl.uniform1f(sp.u.uHeightScale, HEIGHT_SCALE * 255);
+  gl.uniform1f(sp.u.uWorld, WORLD);
+  bindTex(sp, 'uSim', 0, R.tex.sim.tex);
+  gl.bindVertexArray(R.vaos.terrain);
+  gl.drawElements(gl.TRIANGLES, R.terrainCount, gl.UNSIGNED_INT, 0);
+  glState.draws++;
+
+  const pp = R.progs.shadowProp;
+  gl.useProgram(pp.p);
+  gl.uniformMatrix4fv(pp.u.uLightVP, false, lightVP);
+  gl.cullFace(gl.BACK);
+  for (const name of ['dike', 'condenser', 'conduit', 'spire', 'crystal']) {
+    const pr = R.props[name];
+    if (!pr.live) continue;
+    gl.bindVertexArray(pr.vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, pr.count, gl.UNSIGNED_SHORT, 0, pr.live);
+    glState.draws++;
+  }
+
+  gl.disable(gl.CULL_FACE);
+  gl.bindVertexArray(null);
+}
+
+/** Passes 2 and 3 — terrain, lava and instanced props into the HDR target. */
+function renderScene(viewProj, lightVP, camPos, time) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.scene);
+  gl.viewport(0, 0, R.width, R.height);
+  gl.clearColor(0.016, 0.022, 0.032, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.BLEND);
+
+  const wire = R.debugMode === 5;
+  const tp = wire ? R.progs.wire : R.progs.terrain;
+  gl.useProgram(tp.p);
+  gl.uniformMatrix4fv(tp.u.uViewProj, false, viewProj);
+  gl.uniformMatrix4fv(tp.u.uLightVP, false, lightVP);
+  gl.uniform1f(tp.u.uHeightScale, HEIGHT_SCALE * 255);
+  gl.uniform1f(tp.u.uWorld, WORLD);
+  gl.uniform1f(tp.u.uTime, time);
+  bindTex(tp, 'uSim', 0, R.tex.sim.tex);
+  if (!wire) {
+    gl.uniform3fv(tp.u.uCamPos, camPos);
+    gl.uniform3fv(tp.u.uSunDir, SUN);
+    gl.uniform1f(tp.u.uShadowTexel, 1 / SHADOW_SIZE);
+    gl.uniform1i(tp.u.uUseShadow, R.useShadow ? 1 : 0);
+    gl.uniform1i(tp.u.uUseFog, R.useFog ? 1 : 0);
+    gl.uniform1i(tp.u.uDebugMode, R.debugMode);
+    bindTex(tp, 'uMeta', 1, R.tex.meta.tex);
+    bindTex(tp, 'uErosion', 2, R.tex.erosion.tex);
+    bindTex(tp, 'uFlow', 3, R.flowTex || R.tex.flowA.tex);
+    bindTex(tp, 'uShadow', 4, R.tex.shadow.tex);
+  }
+
+  if (wire) {
+    gl.bindVertexArray(R.vaos.terrainWire);
+    gl.drawElements(gl.LINES, R.terrainLineCount, gl.UNSIGNED_INT, 0);
+  } else {
+    gl.bindVertexArray(R.vaos.terrain);
+    gl.drawElements(gl.TRIANGLES, R.terrainCount, gl.UNSIGNED_INT, 0);
+  }
+  glState.draws++;
+
+  // --- Pass 3: props ---
+  const pp = wire ? R.progs.wire : R.progs.prop;
+  if (!wire) {
+    gl.useProgram(pp.p);
+    gl.uniformMatrix4fv(pp.u.uViewProj, false, viewProj);
+    gl.uniformMatrix4fv(pp.u.uLightVP, false, lightVP);
+    gl.uniform3fv(pp.u.uCamPos, camPos);
+    gl.uniform3fv(pp.u.uSunDir, SUN);
+    gl.uniform1f(pp.u.uTime, time);
+    gl.uniform1f(pp.u.uShadowTexel, 1 / SHADOW_SIZE);
+    gl.uniform1i(pp.u.uUseShadow, R.useShadow ? 1 : 0);
+    gl.uniform1i(pp.u.uUseFog, R.useFog ? 1 : 0);
+    gl.uniform1i(pp.u.uDebugMode, R.debugMode);
+    bindTex(pp, 'uShadow', 0, R.tex.shadow.tex);
+
+    glState.instances = 0;
+    for (const name of ['dike', 'condenser', 'conduit', 'spire', 'crystal']) {
+      const pr = R.props[name];
+      if (!pr.live) continue;
+      gl.uniform1f(pp.u.uMeshH, R.meshHeight[name]);
+      gl.bindVertexArray(pr.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, pr.count, gl.UNSIGNED_SHORT, 0, pr.live);
+      glState.draws++;
+      glState.instances += pr.live;
+    }
+  }
+
+  // --- particles ---
+  if (R.useParticles && !wire && R.particleLive > 0) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.depthMask(false);
+    const sp = R.progs.particle;
+    gl.useProgram(sp.p);
+    gl.uniformMatrix4fv(sp.u.uViewProj, false, viewProj);
+    gl.uniform1f(sp.u.uPixelRatio, R.dpr);
+    gl.bindVertexArray(R.particleVao);
+    gl.drawArrays(gl.POINTS, 0, R.particleLive);
+    glState.draws++;
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
+  gl.bindVertexArray(null);
+}
+
+/** Pass 4 — bright pass and separable gaussian ping-pong. */
+function renderBloom() {
+  if (!R.useBloom) return;
+  gl.disable(gl.DEPTH_TEST);
+  gl.viewport(0, 0, R.bloomW, R.bloomH);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.bright);
+  gl.useProgram(R.progs.bright.p);
+  gl.uniform1f(R.progs.bright.u.uThreshold, 1.15);
+  bindTex(R.progs.bright, 'uSrc', 0, R.tex.scene.tex);
+  drawQuad();
+
+  const blur = R.progs.blur;
+  gl.useProgram(blur.p);
+  const tx = 1 / R.bloomW, ty = 1 / R.bloomH;
+
+  // Three widening iterations approximate a pyramid without the mip chain.
+  let srcTex = R.tex.bright.tex;
+  for (let i = 1; i <= 3; i++) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.blurA);
+    gl.uniform2f(blur.u.uDir, tx * i, 0);
+    bindTex(blur, 'uSrc', 0, srcTex);
+    drawQuad();
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.blurB);
+    gl.uniform2f(blur.u.uDir, 0, ty * i);
+    bindTex(blur, 'uSrc', 0, R.tex.blurA.tex);
+    drawQuad();
+
+    srcTex = R.tex.blurB.tex;
+  }
+  R.bloomTex = R.tex.blurB.tex;
+}
+
+/** Pass 5 — fog, ACES tone map, vignette, debug inspector. */
+function renderComposite(time) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, R.width, R.height);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+
+  const c = R.progs.composite;
+  gl.useProgram(c.p);
+  gl.uniform1f(c.u.uTime, time);
+  gl.uniform1f(c.u.uBloomAmount, R.useBloom ? 0.42 : 0.0);
+  gl.uniform1i(c.u.uUseFog, R.useFog ? 1 : 0);
+  gl.uniform1i(c.u.uDebugMode, R.debugMode);
+  gl.uniform2f(c.u.uResolution, R.width, R.height);
+  bindTex(c, 'uScene', 0, R.tex.scene.tex);
+  bindTex(c, 'uAux', 1, R.tex.aux.tex);
+  bindTex(c, 'uBloom', 2, R.bloomTex || R.tex.blurB.tex);
+  bindTex(c, 'uDepth', 3, R.tex.depth.tex);
+  drawQuad();
+}
+
+/* =========================================================================
+ * 8. Game state
+ *
+ * Every visible number comes from sim/caldera-sim.mjs — the same module
+ * scripts/parity-check.mjs feeds against the EVM. The client holds an action
+ * log and nothing else; the board on screen is always literally
+ *
+ *     simulate(seed, scenario_truncated_to_waves_played, actions)
+ *
+ * re-derived from genesis. Replaying from scratch costs about 4 ms, which
+ * buys something worth far more than the milliseconds: there is no second
+ * implementation of the rules that could drift from the first. The wave loop
+ * is a pure fold, so a k-wave run is bit-identical to the first k waves of
+ * an n-wave run; test/Caldera.t.sol pins the n-wave end state on-chain.
+ * ========================================================================= */
+
+const SCENARIO_WAVES = 4;
+const SCENARIO_TICKS = 5;
+const SCENARIO_INTENSITY = 3;
+const STARTER = { slag: 96, condenser: 32, conduit: 12 };
+const COST = {
+  [OP_RAISE_DIKE]:      { slag: 1, condenser: 0, conduit: 0 },
+  [OP_CARVE_CHANNEL]:   { slag: 0, condenser: 0, conduit: 0 },
+  [OP_PLACE_CONDENSER]: { slag: 0, condenser: 1, conduit: 0 },
+  [OP_LINK_CONDUIT]:    { slag: 0, condenser: 0, conduit: 1 },
+  [OP_DETONATE_PLUG]:   { slag: 1, condenser: 0, conduit: 0 },
+};
+const TOOLS = [
+  { op: OP_RAISE_DIKE,      name: 'Raise Dike',    cost: '1 slag',      key: '1' },
+  { op: OP_CARVE_CHANNEL,   name: 'Carve Channel', cost: 'free',        key: '2' },
+  { op: OP_PLACE_CONDENSER, name: 'Condenser',     cost: '1 condenser', key: '3' },
+  { op: OP_LINK_CONDUIT,    name: 'Basalt Conduit',cost: '1 conduit',   key: '4' },
+  { op: OP_DETONATE_PLUG,   name: 'Detonate Plug', cost: '1 slag',      key: '5' },
+];
+const DEBUG_MODES = [
+  'Beauty', 'Normals', 'Flow', 'Sediment', 'Shadow', 'Wireframe',
+];
+
+const G = {
+  seed: null,
+  seedLabel: '',
+  actions: [],              // packed uint32 log, exactly what settleRun takes
+  wavesPlayed: 0,
+  tool: OP_RAISE_DIKE,
+  hover: -1,
+  result: null,             // latest simulate() outcome
+  board: null,              // render view of result.state
+  playback: null,           // { frames, i, t } during an eruption
+  phase: 'build',
+  ticksRun: 0,
+};
+
+/** Build a renderable snapshot from a kernel state object. */
+function snapshot(st) {
+  return {
+    height: Uint8Array.from(st.height),
+    lava: Uint8Array.from(st.lava),
+    dike: Uint8Array.from(st.dike),
+    pylon: Uint8Array.from(st.pylon),
+    spireHp: Uint8Array.from(st.spireHpAt),
+    conduit: Uint8Array.from(st.conduit),
+    channel: Uint8Array.from(st.channel),
+    vent: Uint8Array.from(st.vent),
+    spireTile: Array.from(st.spireTile),
+  };
+}
+
+function scenarioFor(waves) {
+  return packScenario({
+    waveCount: Math.max(1, waves),
+    intensity: SCENARIO_INTENSITY,
+    ticksPerWave: SCENARIO_TICKS,
+    hazardClass: 2,
+  });
+}
+
+/** Re-derive the whole board from the action log. The only state transition. */
+function recompute(captureTicks = false) {
+  const frames = [];
+  const waves = Math.max(1, G.wavesPlayed);
+  const opts = captureTicks
+    ? { onTick: (w, t, st) => { if (w === G.wavesPlayed - 1) frames.push(snapshot(st)); } }
+    : {};
+
+  if (G.wavesPlayed === 0) {
+    // Build phase before the first eruption: genesis plus the player's edits,
+    // with no eruption applied. A zero-tick scenario gives exactly that.
+    const base = snapshot(blankState(genesis(G.seed)));
+    applyPendingToSnapshot(base);
+    G.result = null;
+    G.board = base;
+    return { frames: [] };
+  }
+
+  const res = simulate(G.seed, scenarioFor(waves), G.actions, opts);
+  G.result = res;
+  G.board = snapshot(res.state);
+  return { frames };
+}
+
+/**
+ * Preview of build-phase edits before any wave has run.
+ *
+ * This is presentation only — it draws the ghost of what the player has
+ * queued. The authoritative heights come from the kernel the moment a wave
+ * is triggered, and the log is what gets submitted, so a disagreement here
+ * can only ever mislead the eye, never the chain.
+ */
+function applyPendingToSnapshot(snap) {
+  for (const a of G.actions) {
+    const { tile, op, param } = unpackAction(a);
+    if (op === OP_RAISE_DIKE) {
+      snap.dike[tile] = Math.min(MAX_DIKE, snap.dike[tile] + 1);
+      snap.height[tile] = Math.min(MAX_HEIGHT, snap.height[tile] + 6);
+    } else if (op === OP_CARVE_CHANNEL) {
+      snap.channel[tile] = 1;
+      snap.height[tile] = Math.max(0, snap.height[tile] - 5);
+    } else if (op === OP_PLACE_CONDENSER) {
+      snap.pylon[tile] = Math.min(MAX_PYLON, snap.pylon[tile] + 1);
+    } else if (op === OP_LINK_CONDUIT) {
+      snap.conduit[tile] = 1;
+    } else if (op === OP_DETONATE_PLUG) {
+      snap.height[tile] = Math.max(0, snap.height[tile] - 14);
+    }
+  }
+}
+
+/** Remaining reagents = starter pouch minus what the log has spent. */
+function remaining() {
+  const r = { ...STARTER };
+  for (const a of G.actions) {
+    const { op } = unpackAction(a);
+    const c = COST[op];
+    if (!c) continue;
+    r.slag -= c.slag; r.condenser -= c.condenser; r.conduit -= c.conduit;
+  }
+  return r;
+}
+
+function canAfford(op) {
+  const r = remaining(), c = COST[op];
+  return r.slag >= c.slag && r.condenser >= c.condenser && r.conduit >= c.conduit;
+}
+
+function aliveSpires(board) {
+  if (!board) return 0;
+  let n = 0;
+  for (const t of board.spireTile) if (board.spireHp[t] > 0) n++;
+  return n;
+}
+
+/* =========================================================================
+ * 9. Uploading simulation state to the GPU
+ * ========================================================================= */
+
+function uploadBoard(board) {
+  if (!board) return;
+  const p = R.simPixels, m = R.metaPixels;
+  for (let t = 0; t < TILES; t++) {
+    const o = t * 4;
+    p[o]     = board.height[t];
+    p[o + 1] = board.lava[t];
+    p[o + 2] = board.dike[t] * 17;        // 0..15 -> 0..255
+    p[o + 3] = board.pylon[t] * 85;       // 0..3  -> 0..255
+    m[o]     = board.conduit[t] ? 255 : 0;
+    m[o + 1] = board.vent[t] ? 255 : 0;
+    m[o + 2] = board.channel[t] ? 255 : 0;
+    m[o + 3] = board.spireHp[t] * 17;
+  }
+  gl.bindTexture(gl.TEXTURE_2D, R.tex.sim.tex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GRID, GRID, gl.RGBA, gl.UNSIGNED_BYTE, p);
+  gl.bindTexture(gl.TEXTURE_2D, R.tex.meta.tex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GRID, GRID, gl.RGBA, gl.UNSIGNED_BYTE, m);
+}
+
+/**
+ * Rebuild the instance buffers from the board.
+ *
+ * Called on state change, not per frame. Each class writes into its
+ * preallocated Float32Array and uploads only the live prefix, so a board
+ * with 40 dikes moves 1.3 KB instead of the full 32 KB capacity.
+ */
+function rebuildInstances(board, time) {
+  for (const k in R.props) R.props[k].live = 0;
+  if (!board) return;
+
+  const push = (cls, x, y, z, scale, r, g, b, kind) => {
+    const pr = R.props[cls];
+    if (pr.live >= pr.cap) return;
+    const o = pr.live * 8;
+    pr.data[o] = x; pr.data[o + 1] = y; pr.data[o + 2] = z; pr.data[o + 3] = scale;
+    pr.data[o + 4] = r; pr.data[o + 5] = g; pr.data[o + 6] = b; pr.data[o + 7] = kind;
+    pr.live++;
+  };
+
+  for (let t = 0; t < TILES; t++) {
+    const h = board.height[t] + board.lava[t] * 0.62;
+    const [wx, wy, wz] = tileToWorld(t, h);
+
+    const d = board.dike[t];
+    if (d > 0) {
+      // Stack segments so a tall dike reads as courses of cut stone.
+      const courses = Math.min(d, 5);
+      for (let i = 0; i < courses; i++) {
+        push('dike', wx, wy + i * TILE * 0.42, wz, 1 - i * 0.07,
+             0.13, 0.12, 0.115, 0);
+      }
+    }
+    if (board.pylon[t] > 0) {
+      push('condenser', wx, wy, wz, 1 + board.pylon[t] * 0.12, 0.3, 0.38, 0.44, 1);
+    }
+    if (board.conduit[t]) {
+      push('conduit', wx, wy, wz, 1, 0.33, 0.18, 0.52, 2);
+    }
+    // Cooled rock crystals mark tiles that solidified under a condenser.
+    if (board.pylon[t] > 0 && board.lava[t] > 0 && board.lava[t] < 40) {
+      push('crystal', wx + TILE * 0.3, wy, wz - TILE * 0.3, 1, 0.3, 0.5, 0.62, 4);
+    }
+  }
+
+  for (let i = 0; i < board.spireTile.length; i++) {
+    const t = board.spireTile[i];
+    const hp = board.spireHp[t];
+    const h = board.height[t] + board.lava[t] * 0.62;
+    const [wx, wy, wz] = tileToWorld(t, h);
+    const frac = hp / MAX_SPIRE_HP;
+    if (hp === 0) {
+      // A fallen spire leaves a stump, so the loss is legible on the board.
+      push('dike', wx, wy, wz, 1.3, 0.07, 0.065, 0.06, 0);
+    } else {
+      push('spire', wx, wy, wz, 0.55 + frac * 0.55, 0.1, frac, 0.12, 3);
+    }
+  }
+
+  // Hover ghost: a translucent-looking preview of the pending placement.
+  if (G.hover >= 0 && G.phase === 'build' && canAfford(G.tool)) {
+    const t = G.hover;
+    const h = board.height[t] + board.lava[t] * 0.62;
+    const [wx, wy, wz] = tileToWorld(t, h);
+    const pulse = 0.5 + 0.5 * Math.sin(time * 5.0);
+    const cls = G.tool === OP_PLACE_CONDENSER ? 'condenser'
+              : G.tool === OP_LINK_CONDUIT ? 'conduit'
+              : G.tool === OP_DETONATE_PLUG ? 'crystal' : 'dike';
+    push(cls, wx, wy + TILE * 0.1, wz, 1.05,
+         0.9 * pulse + 0.25, 0.7 * pulse + 0.2, 0.2, cls === 'dike' ? 0 : 4);
+  }
+
+  for (const k in R.props) {
+    const pr = R.props[k];
+    if (!pr.live) continue;
+    gl.bindBuffer(gl.ARRAY_BUFFER, pr.instBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pr.data.subarray(0, pr.live * 8));
+  }
+}
+
+/* -------------------------------------------------------------------------
+ * Ember and ash particles — fixed pool, recycled in place
+ * ---------------------------------------------------------------------- */
+
+const particles = {
+  pos: new Float32Array(PARTICLE_CAP * 3),
+  vel: new Float32Array(PARTICLE_CAP * 3),
+  life: new Float32Array(PARTICLE_CAP),
+  tint: new Float32Array(PARTICLE_CAP * 3),
+  size: new Float32Array(PARTICLE_CAP),
+  head: 0,
+  count: 0,
+};
+R.particleLive = 0;
+
+/**
+ * Spawn into the ring buffer. When the pool is full the oldest slot is
+ * overwritten rather than grown, so the particle system never allocates
+ * after startup and never triggers a GC pause mid-frame.
+ */
+function spawnParticle(x, y, z, hot) {
+  const i = particles.head;
+  particles.head = (particles.head + 1) % PARTICLE_CAP;
+  if (particles.count < PARTICLE_CAP) particles.count++;
+
+  const a = Math.random() * Math.PI * 2;
+  const s = 0.12 + Math.random() * 0.5;
+  particles.pos[i * 3] = x + (Math.random() - 0.5) * TILE;
+  particles.pos[i * 3 + 1] = y;
+  particles.pos[i * 3 + 2] = z + (Math.random() - 0.5) * TILE;
+  particles.vel[i * 3] = Math.cos(a) * s * 0.3;
+  particles.vel[i * 3 + 1] = 0.6 + Math.random() * 1.5;
+  particles.vel[i * 3 + 2] = Math.sin(a) * s * 0.3;
+  particles.life[i] = 1;
+  if (hot) {
+    particles.tint[i * 3] = 1.0;
+    particles.tint[i * 3 + 1] = 0.35 + Math.random() * 0.3;
+    particles.tint[i * 3 + 2] = 0.08;
+    particles.size[i] = 0.025 + Math.random() * 0.03;
+  } else {
+    const g = 0.2 + Math.random() * 0.2;
+    particles.tint[i * 3] = g; particles.tint[i * 3 + 1] = g * 0.95;
+    particles.tint[i * 3 + 2] = g * 0.9;
+    particles.size[i] = 0.035 + Math.random() * 0.05;
+  }
+}
+
+function stepParticles(dt, board) {
+  // Emit from hot tiles; rate is capped so a full lava lake cannot flood
+  // the pool and starve the vents of embers.
+  if (board && R.useParticles) {
+    let budget = 14;
+    for (let t = 0; t < TILES && budget > 0; t += 7) {
+      const lv = board.lava[t];
+      if (lv > 90 && Math.random() < 0.3) {
+        const [x, y, z] = tileToWorld(t, board.height[t] + lv * 0.62);
+        spawnParticle(x, y, z, true);
+        budget--;
+      } else if (board.vent[t] && Math.random() < 0.12) {
+        const [x, y, z] = tileToWorld(t, board.height[t]);
+        spawnParticle(x, y, z, false);
+        budget--;
+      }
+    }
+  }
+
+  const out = R.particleData;
+  let live = 0;
+  for (let i = 0; i < particles.count; i++) {
+    if (particles.life[i] <= 0) continue;
+    particles.vel[i * 3 + 1] -= 0.55 * dt;            // buoyancy fades to gravity
+    particles.pos[i * 3] += particles.vel[i * 3] * dt;
+    particles.pos[i * 3 + 1] += particles.vel[i * 3 + 1] * dt;
+    particles.pos[i * 3 + 2] += particles.vel[i * 3 + 2] * dt;
+    particles.life[i] -= dt * 0.42;
+    if (particles.life[i] <= 0) continue;
+
+    const o = live * 8;
+    out[o] = particles.pos[i * 3];
+    out[o + 1] = particles.pos[i * 3 + 1];
+    out[o + 2] = particles.pos[i * 3 + 2];
+    out[o + 3] = particles.life[i];
+    out[o + 4] = particles.tint[i * 3];
+    out[o + 5] = particles.tint[i * 3 + 1];
+    out[o + 6] = particles.tint[i * 3 + 2];
+    out[o + 7] = particles.size[i];
+    live++;
+  }
+  R.particleLive = live;
+  if (live > 0) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, R.particleBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, out.subarray(0, live * 8));
+  }
+}
+
+/* =========================================================================
+ * 10. Camera and input
+ * ========================================================================= */
+
+const cam = {
+  yaw: 0.72, pitch: 0.80, dist: 21.5,
+  tYaw: 0.72, tPitch: 0.80, tDist: 21.5,
+  panX: 0, panZ: 0, tPanX: 0, tPanZ: 0,
+  drift: true,
+  // Seeded so a pointer event that arrives before the first frame still has
+  // a basis to raycast from.
+  pos: [0, 15, 12],
+  target: [0, 2.0, 0],
+};
+
+function updateCamera(dt, time) {
+  if (cam.drift && !pointer.down) cam.tYaw += dt * 0.035;
+
+  // Critically-damped-ish exponential smoothing. Frame-rate independent via
+  // the 1 - exp(-k*dt) form: a 144 Hz display damps the same amount per
+  // second as a 60 Hz one, instead of six times faster.
+  const k = (rate) => 1 - Math.exp(-rate * dt);
+  const a = k(11), b = k(9);
+  cam.yaw += (cam.tYaw - cam.yaw) * a;
+  cam.pitch += (cam.tPitch - cam.pitch) * a;
+  cam.dist += (cam.tDist - cam.dist) * b;
+  cam.panX += (cam.tPanX - cam.panX) * b;
+  cam.panZ += (cam.tPanZ - cam.panZ) * b;
+
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  cam.pos = [
+    cam.panX + Math.sin(cam.yaw) * cp * cam.dist,
+    sp * cam.dist + 2.0,
+    cam.panZ + Math.cos(cam.yaw) * cp * cam.dist,
+  ];
+  cam.target = [cam.panX, 2.0, cam.panZ];
+}
+
+function viewProjMatrix() {
+  const aspect = R.width / Math.max(R.height, 1);
+  const proj = M4.perspective(0.82, aspect, 0.3, 140);
+  const view = M4.lookAt(cam.pos, cam.target, [0, 1, 0]);
+  return M4.mul(proj, view);
+}
+
+/* -------------------------------------------------------------- raycast */
+
+/**
+ * Heightfield pick.
+ *
+ * Marches the ray in world space and tests the sampled surface height at
+ * each step, then bisects the bracketing interval. A closed-form solve is
+ * not available against a bilinear heightfield, and a DDA over 32 tiles
+ * would still need the same per-cell height test — this is simpler to read
+ * and finishes in well under a frame.
+ */
+function pickTile(ndcX, ndcY) {
+  if (!G.board) return -1;
+  const aspect = R.width / Math.max(R.height, 1);
+  const tanH = Math.tan(0.82 / 2);
+
+  // Build the ray from the camera basis directly, no matrix inverse needed.
+  let fx = cam.target[0] - cam.pos[0], fy = cam.target[1] - cam.pos[1], fz = cam.target[2] - cam.pos[2];
+  const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+  // right = normalize(cross(forward, worldUp)) with worldUp = (0,1,0),
+  // which collapses to (-fz, 0, fx).
+  let rx = -fz, ry = 0, rz = fx;
+  const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+  const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+
+  const dx = fx + rx * ndcX * tanH * aspect + ux * ndcY * tanH;
+  const dy = fy + ry * ndcX * tanH * aspect + uy * ndcY * tanH;
+  const dz = fz + rz * ndcX * tanH * aspect + uz * ndcY * tanH;
+  const dl = Math.hypot(dx, dy, dz) || 1;
+  const d = [dx / dl, dy / dl, dz / dl];
+
+  const sampleH = (wx, wz) => {
+    const gx = (wx / WORLD + 0.5) * GRID - 0.5;
+    const gz = (wz / WORLD + 0.5) * GRID - 0.5;
+    const x0 = Math.max(0, Math.min(GRID - 1, Math.floor(gx)));
+    const z0 = Math.max(0, Math.min(GRID - 1, Math.floor(gz)));
+    const x1 = Math.min(GRID - 1, x0 + 1), z1 = Math.min(GRID - 1, z0 + 1);
+    const fxr = Math.max(0, Math.min(1, gx - x0)), fzr = Math.max(0, Math.min(1, gz - z0));
+    const at = (x, z) => G.board.height[z * GRID + x] + G.board.lava[z * GRID + x] * 0.62;
+    const h0 = at(x0, z0) * (1 - fxr) + at(x1, z0) * fxr;
+    const h1 = at(x0, z1) * (1 - fxr) + at(x1, z1) * fxr;
+    return (h0 * (1 - fzr) + h1 * fzr) * HEIGHT_SCALE;
+  };
+
+  const half = WORLD / 2;
+  let tNear = 0, tFar = 90;
+  let prevT = tNear, prevDiff = cam.pos[1] - sampleH(cam.pos[0], cam.pos[2]);
+  const STEP = 0.14;
+
+  for (let t = STEP; t < tFar; t += STEP) {
+    const wx = cam.pos[0] + d[0] * t;
+    const wy = cam.pos[1] + d[1] * t;
+    const wz = cam.pos[2] + d[2] * t;
+    if (wy < -2) break;
+    const diff = wy - sampleH(wx, wz);
+
+    if (prevDiff > 0 && diff <= 0) {
+      // Bisect the bracketing interval for sub-step accuracy.
+      let lo = prevT, hi = t;
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        const mx = cam.pos[0] + d[0] * mid;
+        const my = cam.pos[1] + d[1] * mid;
+        const mz = cam.pos[2] + d[2] * mid;
+        if (my - sampleH(mx, mz) > 0) lo = mid; else hi = mid;
+      }
+      const hx = cam.pos[0] + d[0] * hi;
+      const hz = cam.pos[2] + d[2] * hi;
+      if (Math.abs(hx) > half || Math.abs(hz) > half) return -1;
+      const tx = Math.max(0, Math.min(GRID - 1, Math.floor((hx / WORLD + 0.5) * GRID)));
+      const tz = Math.max(0, Math.min(GRID - 1, Math.floor((hz / WORLD + 0.5) * GRID)));
+      return tz * GRID + tx;
+    }
+    prevT = t; prevDiff = diff;
+  }
+  return -1;
+}
+
+/* ---------------------------------------------------------------- events */
+
+const pointer = { down: false, id: -1, lx: 0, ly: 0, moved: 0, mode: 'orbit' };
+const touches = new Map();
+
+function ndcFromEvent(e) {
+  const r = canvas.getBoundingClientRect();
+  return [
+    ((e.clientX - r.left) / r.width) * 2 - 1,
+    -(((e.clientY - r.top) / r.height) * 2 - 1),
+  ];
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (touches.size === 1) {
+    pointer.down = true; pointer.id = e.pointerId;
+    pointer.lx = e.clientX; pointer.ly = e.clientY; pointer.moved = 0;
+    pointer.mode = (e.shiftKey || e.button === 1 || e.button === 2) ? 'pan' : 'orbit';
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+
+  if (touches.size === 2) {
+    // Two-finger pinch to zoom, average motion to pan.
+    const [a, b] = [...touches.values()];
+    const dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pointer.pinch) {
+      cam.tDist = Math.max(8, Math.min(46, cam.tDist * (pointer.pinch / dist)));
+    }
+    pointer.pinch = dist;
+    return;
+  }
+  pointer.pinch = 0;
+
+  if (pointer.down && e.pointerId === pointer.id) {
+    const dx = e.clientX - pointer.lx, dy = e.clientY - pointer.ly;
+    pointer.moved += Math.abs(dx) + Math.abs(dy);
+    if (pointer.mode === 'pan') {
+      const s = cam.dist * 0.0016;
+      const c = Math.cos(cam.yaw), sn = Math.sin(cam.yaw);
+      cam.tPanX = Math.max(-7, Math.min(7, cam.tPanX - (dx * c - dy * sn) * s));
+      cam.tPanZ = Math.max(-7, Math.min(7, cam.tPanZ + (dx * sn + dy * c) * s));
+    } else {
+      cam.tYaw -= dx * 0.0062;
+      cam.tPitch = Math.max(0.1, Math.min(1.45, cam.tPitch + dy * 0.0052));
+      cam.drift = false;
+      const tg = document.getElementById('tgOrbit');
+      if (tg) tg.checked = false;
+    }
+    pointer.lx = e.clientX; pointer.ly = e.clientY;
+  }
+
+  const [nx, ny] = ndcFromEvent(e);
+  G.hover = pickTile(nx, ny);
+});
+
+function endPointer(e) {
+  touches.delete(e.pointerId);
+  if (touches.size < 2) pointer.pinch = 0;
+  if (e.pointerId !== pointer.id) return;
+  pointer.down = false;
+  // A drag that barely moved is a click, not an orbit.
+  if (pointer.moved < 6 && pointer.mode === 'orbit') {
+    const [nx, ny] = ndcFromEvent(e);
+    const tile = pickTile(nx, ny);
+    if (tile >= 0) placeAt(tile);
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  cam.tDist = Math.max(8, Math.min(46, cam.tDist + e.deltaY * 0.013));
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey) return;
+  const k = e.key.toLowerCase();
+  const tool = TOOLS.find((t) => t.key === k);
+  if (tool) { setTool(tool.op); return; }
+  if (k >= '6' && k <= '9') { /* reserved */ }
+  if (k === 'b') { setDebug((R.debugMode + 1) % DEBUG_MODES.length); }
+  if (k === ' ') { e.preventDefault(); erupt(); }
+  if (k === 'z') { undo(); }
+  if (k === 'r') { resetSector(); }
+});
+
+/* =========================================================================
+ * 11. Actions
+ * ========================================================================= */
+
+const logEl = document.getElementById('log');
+let logLines = 0;
+
+function logMsg(text, cls = '') {
+  const d = document.createElement('div');
+  const t = new Date().toLocaleTimeString([], { hour12: false });
+  d.innerHTML = `<span class="t">${t}</span> <span class="${cls}">${text}</span>`;
+  logEl.prepend(d);
+  if (++logLines > 40) { logEl.lastChild?.remove(); logLines--; }
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+function placeAt(tile) {
+  if (G.phase !== 'build') { toast('Eruption in progress'); return; }
+  if (G.actions.length >= MAX_ACTIONS) { toast(`Action log full (${MAX_ACTIONS})`); return; }
+  if (!canAfford(G.tool)) { toast('Not enough reagents'); return; }
+
+  // param carries the wave the action belongs to in bits 24..31; the kernel
+  // consumes actions in log order, gated on the wave counter.
+  const packed = packAction({ tile, op: G.tool, param: 0, wave: G.wavesPlayed });
+  G.actions.push(packed);
+  recompute();
+  syncUI();
+
+  const x = tile % GRID, y = (tile / GRID) | 0;
+  const names = ['dike', 'channel', 'condenser', 'conduit', 'plug'];
+  logMsg(`${names[G.tool]} @ (${x},${y}) — 0x${packed.toString(16).padStart(8, '0')}`);
+}
+
+function undo() {
+  if (G.phase !== 'build' || !G.actions.length) return;
+  // Only edits queued for the current wave can be taken back: a settled
+  // wave is part of the replay and rewinding it would desync the log.
+  const last = unpackAction(G.actions[G.actions.length - 1]);
+  if (last.wave !== G.wavesPlayed) { toast('Cannot undo a settled wave'); return; }
+  G.actions.pop();
+  recompute();
+  syncUI();
+  logMsg('undo', 'warn');
+}
+
+function erupt() {
+  if (G.phase !== 'build') return;
+  if (G.wavesPlayed >= SCENARIO_WAVES) { toast('Season complete — reset to replay'); return; }
+
+  G.wavesPlayed++;
+  const t0 = performance.now();
+  const { frames } = recompute(true);
+  const ms = performance.now() - t0;
+
+  G.phase = 'erupt';
+  G.playback = { frames, i: 0, t: 0 };
+  G.ticksRun += frames.length;
+
+  const alive = aliveSpires(G.board);
+  logMsg(`wave ${G.wavesPlayed} resolved in ${ms.toFixed(1)}ms — ${alive}/${SPIRE_COUNT} spires`,
+         alive === 0 ? 'err' : 'ok');
+  syncUI();
+}
+
+function resetSector(newSeed = false) {
+  if (newSeed) {
+    const r = new Uint8Array(32);
+    crypto.getRandomValues(r);
+    G.seed = keccak256(r);
+    G.seedLabel = toHex(G.seed).slice(0, 10);
+    R.erosionBaked = false;
+  }
+  G.actions = [];
+  G.wavesPlayed = 0;
+  G.phase = 'build';
+  G.playback = null;
+  G.ticksRun = 0;
+  particles.count = 0; particles.head = 0; particles.life.fill(0);
+  recompute();
+  if (!R.erosionBaked) bakeErosion(genesis(G.seed).seed32);
+  syncUI();
+  logMsg(`sector ${G.seedLabel} — ${SCENARIO_WAVES} waves, intensity ${SCENARIO_INTENSITY}`, 'ok');
+}
+
+function setTool(op) {
+  G.tool = op;
+  document.querySelectorAll('#tools .tool').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.op) === op));
+  });
+}
+
+function setDebug(mode) {
+  R.debugMode = mode;
+  document.querySelectorAll('#modes .mode').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number(b.dataset.mode) === mode));
+  });
+  toast(`Inspector: ${DEBUG_MODES[mode]}`);
+}
+
+/** Recompute the state hash the player would commit, and show it. */
+function currentHash() {
+  if (!G.result) return '—  (no wave settled yet)';
+  return G.result.stateHash;   // the kernel hands back a 0x-prefixed string
+}
+
+/* ------------------------------------------------------------------ verify */
+
+/**
+ * Independent re-derivation of the run.
+ *
+ * Replays the same log through a fresh kernel instance and compares hashes.
+ * It cannot catch a bug in the kernel itself — only the Node-vs-Solidity
+ * parity gate in CI can do that — but it does prove the client never
+ * mutated the board behind the simulation's back, which is the failure mode
+ * a renderer is actually likely to introduce.
+ */
+function verifyReplay() {
+  if (!G.result) { toast('Trigger a wave first'); return; }
+  const t0 = performance.now();
+  const again = simulate(G.seed, scenarioFor(G.wavesPlayed), G.actions);
+  const ms = performance.now() - t0;
+  const ok = again.stateHash === G.result.stateHash && again.score === G.result.score;
+  logMsg(
+    ok ? `replay verified in ${ms.toFixed(1)}ms — score ${again.score}, hash matches`
+       : 'REPLAY MISMATCH — client state diverged from the kernel',
+    ok ? 'ok' : 'err');
+  toast(ok ? 'Replay verified — hashes match' : 'Replay MISMATCH');
+
+  if (ok) {
+    const salt = new Uint8Array(32);
+    crypto.getRandomValues(salt);
+    const ch = commitHash(
+      '0x0000000000000000000000000000000000000001', 1, G.actions, toHex(salt));
+    logMsg(`commit hash ${toHex(ch).slice(0, 18)}… (${G.actions.length} actions)`);
+  }
+}
+
+/* ------------------------------------------------------------------- capture */
+
+function capturePng() {
+  // preserveDrawingBuffer is on, but a readback right after a composite is
+  // still safest taken at the end of a frame.
+  requestAnimationFrame(() => {
+    canvas.toBlob((blob) => {
+      if (!blob) { toast('Capture failed'); return; }
+      const a = document.createElement('a');
+      a.download = `caldera-${G.seedLabel}-w${G.wavesPlayed}.png`;
+      a.href = URL.createObjectURL(blob);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('Frame captured');
+    }, 'image/png');
+  });
+}
+
+/* =========================================================================
+ * 12. UI wiring
+ * ========================================================================= */
+
+function buildUI() {
+  const toolsEl = document.getElementById('tools');
+  for (const t of TOOLS) {
+    const b = document.createElement('button');
+    b.className = 'tool';
+    b.dataset.op = String(t.op);
+    b.setAttribute('aria-pressed', String(t.op === G.tool));
+    b.innerHTML = `${t.name}<span class="cost">${t.cost} · key ${t.key}</span>`;
+    b.addEventListener('click', () => setTool(t.op));
+    toolsEl.appendChild(b);
+  }
+
+  const modesEl = document.getElementById('modes');
+  DEBUG_MODES.forEach((name, i) => {
+    const b = document.createElement('button');
+    b.className = 'mode';
+    b.dataset.mode = String(i);
+    b.setAttribute('aria-pressed', String(i === 0));
+    b.textContent = name.toUpperCase();
+    b.addEventListener('click', () => setDebug(i));
+    modesEl.appendChild(b);
+  });
+
+  document.getElementById('btnErupt').addEventListener('click', erupt);
+  document.getElementById('btnUndo').addEventListener('click', undo);
+  document.getElementById('btnReset').addEventListener('click', () => resetSector(true));
+  document.getElementById('chipVerify').addEventListener('click', verifyReplay);
+  document.getElementById('chipCapture').addEventListener('click', capturePng);
+  document.getElementById('chipSandbox').addEventListener('click', () => {
+    toast('Sandbox mode — no wallet, no gas, same kernel as the chain');
+  });
+
+  const bind = (id, key) => {
+    const el = document.getElementById(id);
+    el.addEventListener('change', () => {
+      if (key === 'drift') cam.drift = el.checked;
+      else R[key] = el.checked;
+    });
+  };
+  bind('tgShadow', 'useShadow');
+  bind('tgBloom', 'useBloom');
+  bind('tgFog', 'useFog');
+  bind('tgParticles', 'useParticles');
+  bind('tgOrbit', 'drift');
+}
+
+const ui = {};
+function cacheUI() {
+  for (const id of ['matSlag', 'matCond', 'matCdt', 'sWave', 'sPhase', 'sSpires', 'sBar',
+                    'sScore', 'sCleared', 'sActs', 'sTicks', 'hash', 'btnErupt', 'btnUndo',
+                    'hFps', 'hMs', 'hDraws', 'hInst', 'hVram']) {
+    ui[id] = document.getElementById(id);
+  }
+}
+
+function syncUI() {
+  const r = remaining();
+  ui.matSlag.textContent = r.slag;
+  ui.matCond.textContent = r.condenser;
+  ui.matCdt.textContent = r.conduit;
+
+  ui.sWave.textContent = `${G.wavesPlayed} / ${SCENARIO_WAVES}`;
+  ui.sPhase.textContent = G.phase === 'build' ? 'Build' : 'Eruption';
+  const alive = aliveSpires(G.board);
+  ui.sSpires.textContent = `${alive} / ${SPIRE_COUNT}`;
+  ui.sBar.style.width = `${(G.wavesPlayed / SCENARIO_WAVES) * 100}%`;
+
+  ui.sScore.textContent = G.result ? G.result.score.toLocaleString() : '0';
+  ui.sCleared.textContent = G.result ? G.result.wavesCleared : 0;
+  ui.sActs.textContent = `${G.actions.length} / ${MAX_ACTIONS}`;
+  ui.sTicks.textContent = G.ticksRun;
+  ui.hash.textContent = currentHash();
+
+  ui.btnErupt.disabled = G.phase !== 'build' || G.wavesPlayed >= SCENARIO_WAVES;
+  ui.btnUndo.disabled = G.phase !== 'build' || G.actions.length === 0;
+
+  // Grey out tools the player can no longer pay for.
+  document.querySelectorAll('#tools .tool').forEach((b) => {
+    b.style.opacity = canAfford(Number(b.dataset.op)) ? '1' : '0.42';
+  });
+}
+
+/* ---------------------------------------------------------------- telemetry */
+
+const spark = document.getElementById('spark');
+const sctx = spark ? spark.getContext('2d') : null;
+const frameTimes = new Float32Array(96);   // wall-clock interval, ms
+let frameHead = 0;
+let cpuMs = 0;                              // JS-side cost of the last frame
+let fpsAccum = 0, fpsFrames = 0, fpsTimer = 0, fpsValue = 0;
+
+function drawSpark() {
+  if (!sctx) return;
+  const w = spark.width, h = spark.height;
+  sctx.clearRect(0, 0, w, h);
+
+  // 16.7 ms reference line: a wall-clock interval under it holds 60 Hz.
+  sctx.strokeStyle = '#1b2834';
+  sctx.lineWidth = 2;
+  const ref = h - (16.7 / 40) * h;
+  sctx.beginPath(); sctx.moveTo(0, ref); sctx.lineTo(w, ref); sctx.stroke();
+
+  sctx.strokeStyle = '#f6b73c';
+  sctx.lineWidth = 2;
+  sctx.beginPath();
+  for (let i = 0; i < frameTimes.length; i++) {
+    const v = frameTimes[(frameHead + i) % frameTimes.length];
+    const x = (i / (frameTimes.length - 1)) * w;
+    const y = h - Math.min(v / 40, 1) * h;
+    i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y);
+  }
+  sctx.stroke();
+}
+
+function updateTelemetry(dt, cpu) {
+  // Wall-clock interval, not JS time: the GPU runs asynchronously, so timing
+  // only the JavaScript reports a flattering number that no frame rate agrees
+  // with. CPU cost is kept separately and exposed to the QA harness.
+  cpuMs = cpu;
+  frameTimes[frameHead] = dt * 1000;
+  frameHead = (frameHead + 1) % frameTimes.length;
+
+  fpsAccum += dt; fpsFrames++;
+  fpsTimer += dt;
+  if (fpsTimer >= 0.4) {
+    fpsValue = fpsFrames / fpsAccum;
+    ui.hFps.textContent = fpsValue.toFixed(0);
+    ui.hMs.textContent = `${(1000 / Math.max(fpsValue, 0.001)).toFixed(1)}`;
+    ui.hDraws.textContent = glState.draws;
+    ui.hInst.textContent = glState.instances + R.particleLive;
+    ui.hVram.textContent = `${(glState.vram / 1048576).toFixed(0)}M`;
+    fpsAccum = 0; fpsFrames = 0; fpsTimer = 0;
+    drawSpark();
+  }
+}
+
+/* =========================================================================
+ * 13. Frame loop
+ *
+ * Fixed-timestep accumulator at 60 Hz for anything that advances state, with
+ * dt clamped to 0.1 s. Without the clamp, a tab that was backgrounded for
+ * ten seconds returns with a ten-second dt, the accumulator owes 600 ticks,
+ * each tick takes longer than real time, and the loop never catches up — the
+ * spiral of death. Rendering runs once per rAF regardless, so a 120 Hz
+ * ProMotion display gets 120 interpolated frames from 60 logic ticks.
+ * ========================================================================= */
+
+const FIXED_DT = 1 / 60;
+let accumulator = 0;
+let lastTime = 0;
+let elapsed = 0;
+let instancesDirty = true;
+
+function stepFixed(dt) {
+  elapsed += dt;
+
+  // Eruption playback: step through the captured tick snapshots.
+  if (G.playback) {
+    const pb = G.playback;
+    pb.t += dt;
+    const PER_TICK = 0.42;
+    while (pb.t >= PER_TICK && pb.i < pb.frames.length) {
+      pb.t -= PER_TICK;
+      G.board = pb.frames[pb.i];
+      pb.i++;
+      instancesDirty = true;
+    }
+    if (pb.i >= pb.frames.length) {
+      // Settle on the authoritative end-of-wave board, not the last snapshot:
+      // wave settlement happens after the final tick.
+      G.board = snapshot(G.result.state);
+      G.playback = null;
+      G.phase = 'build';
+      instancesDirty = true;
+      syncUI();
+      if (aliveSpires(G.board) === 0) {
+        logMsg('all relay spires lost — caldera overrun', 'err');
+        toast('Caldera overrun');
+      } else if (G.wavesPlayed >= SCENARIO_WAVES) {
+        logMsg(`season complete — final score ${G.result.score}`, 'ok');
+        toast(`Season complete: ${G.result.score} points`);
+      }
+    }
+  }
+
+  stepParticles(dt, G.board);
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!R.ready) return;
+
+  const t0 = performance.now();
+  if (!lastTime) lastTime = now;
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (!(dt > 0)) dt = FIXED_DT;
+  if (dt > 0.1) dt = 0.1;              // the clamp that prevents the spiral
+
+  accumulator += dt;
+  let guard = 0;
+  while (accumulator >= FIXED_DT && guard++ < 8) {
+    stepFixed(FIXED_DT);
+    accumulator -= FIXED_DT;
+  }
+
+  resize();
+  updateCamera(dt, elapsed);
+
+  glState.draws = 0;
+  glState.instances = 0;
+
+  if (!R.erosionBaked) bakeErosion(genesis(G.seed).seed32);
+
+  uploadBoard(G.board);
+  if (instancesDirty || G.hover >= 0) {
+    rebuildInstances(G.board, elapsed);
+    instancesDirty = false;
+  }
+
+  const lightVP = lightViewProj();
+  if (R.useShadow) renderShadow(lightVP);
+  renderScene(viewProjMatrix(), lightVP, cam.pos, elapsed);
+  renderBloom();
+  renderComposite(elapsed);
+
+  updateTelemetry(dt, performance.now() - t0);
+}
+
+/* =========================================================================
+ * 14. Boot
+ * ========================================================================= */
+
+function boot() {
+  try {
+    initRenderer();
+  } catch (err) {
+    console.error(err);
+    fatalMsg.textContent = String(err.message || err);
+    fatal.classList.add('show');
+    return;
+  }
+
+  cacheUI();
+  buildUI();
+  resize();
+
+  // A fixed opening seed so the first thing anyone sees — and the Playwright
+  // screenshots in the README — is the same caldera every time.
+  G.seed = keccak256(asciiBytes('CALDERA/SHOWCASE/1'));
+  G.seedLabel = toHex(G.seed).slice(0, 10);
+  resetSector(false);
+
+  const r = DBG_RENDERER ? gl.getParameter(DBG_RENDERER.UNMASKED_RENDERER_WEBGL) : 'WebGL2';
+  logMsg(`renderer: ${String(r).slice(0, 44)}`);
+  logMsg(`float targets: ${EXT_FLOAT ? 'RGBA16F' : 'RGBA8 fallback'}`);
+  logMsg('click terrain to fortify · space to erupt · b cycles inspector');
+
+  // Expose a tiny surface for the Playwright QA harness. Everything here is
+  // read-only or a UI action a human could take; no simulation internals.
+  window.__caldera = {
+    ready: () => R.ready,
+    fps: () => fpsValue,
+    frameMs: () => frameTimes[(frameHead + frameTimes.length - 1) % frameTimes.length],
+    cpuMs: () => cpuMs,
+    setDebug, erupt, resetSector, verifyReplay,
+    place: (tile, op) => { const t = G.tool; G.tool = op; placeAt(tile); G.tool = t; },
+    state: () => ({
+      seed: toHex(G.seed),
+      waves: G.wavesPlayed,
+      actions: G.actions.slice(),
+      score: G.result ? G.result.score : 0,
+      hash: G.result ? G.result.stateHash : null,
+      spires: aliveSpires(G.board),
+      phase: G.phase,
+      draws: glState.draws,
+      instances: glState.instances,
+    }),
+  };
+
+  requestAnimationFrame(frame);
+}
+
+if (gl) boot();
+</script>
+</body>
+</html>
