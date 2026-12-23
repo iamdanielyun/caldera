@@ -327,6 +327,13 @@ Run the scenario director:
 cp .env.example .env && GEMINI_API_KEY=your_key node indexer/director-service.mjs
 ```
 
+If you fork this, GitHub Pages has to be switched on once by hand — Settings
+→ Pages → Source: **GitHub Actions**. The workflow asks `configure-pages` to
+enable it automatically, but `GITHUB_TOKEN` is usually not permitted to create
+a Pages site, and the deploy job fails with *"Resource not accessible by
+integration"* until a human flips the switch. The four verification jobs run
+regardless.
+
 Deploy to a testnet with a throwaway key:
 
 ```bash
