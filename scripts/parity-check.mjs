@@ -13,7 +13,12 @@
  * and then has Foundry replay the same cases on the EVM and assert the same
  * hashes. Any single-bit divergence fails CI.
  *
- *   node scripts/parity-check.mjs [--cases 64] [--seed 1] [--generate-only]
+ *   node scripts/parity-check.mjs [--cases 64] [--seed 1]
+ *                                  [--out path] [--generate-only]
+ *
+ * `--out` writes the generated cases somewhere other than the committed
+ * fixture. CI uses it to cross-check a fresh batch on every run without
+ * overwriting the fixture that pins a known-good build's hashes.
  *
  * A mismatch almost always means one of two things: floating-point crept
  * into the JS (use BigInt or Math.imul / >>> 0), or a Solidity `unchecked`
@@ -32,7 +37,7 @@ import {
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const FIXTURE_DIR = join(ROOT, 'test', 'fixtures');
-const FIXTURE = join(FIXTURE_DIR, 'parity.json');
+const DEFAULT_FIXTURE = join(FIXTURE_DIR, 'parity.json');
 
 const argv = process.argv.slice(2);
 const flag = (name, dflt) => {
@@ -42,6 +47,9 @@ const flag = (name, dflt) => {
 const CASES = Number(flag('--cases', 64));
 const SEED = Number(flag('--seed', 1));
 const GENERATE_ONLY = argv.includes('--generate-only');
+const FIXTURE = flag('--out', null)
+  ? resolve(ROOT, flag('--out', null))
+  : DEFAULT_FIXTURE;
 
 /* -------------------------------------------------------------------------
  * A deterministic generator, so a CI failure is reproducible from its seed
@@ -112,6 +120,9 @@ function generate() {
   console.log(`  distinct state hashes: ${distinct}/${cases.length}`);
   console.log(`  total actions: ${cases.reduce((a, c) => a + c.actions.length, 0)}`);
   console.log(`  fixture: ${FIXTURE}`);
+  if (FIXTURE !== DEFAULT_FIXTURE) {
+    console.log(`  (committed fixture at ${DEFAULT_FIXTURE} left untouched)`);
+  }
 
   if (distinct < cases.length * 0.9) {
     console.error(`\nFAIL: ${cases.length - distinct} cases collide on the same hash.`);
@@ -140,7 +151,12 @@ function runForge() {
     const out = execFileSync(
       bin,
       ['test', '--match-contract', 'ParityFixture', '-vv'],
-      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 },
+      {
+        cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024 * 1024,
+        // The Solidity runner reads whichever fixture this invocation wrote.
+        env: { ...process.env, CALDERA_PARITY_FIXTURE: FIXTURE },
+      },
     );
     const tail = out.trim().split('\n').slice(-14).join('\n');
     console.log(tail);

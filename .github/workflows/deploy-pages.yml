@@ -92,14 +92,22 @@ jobs:
       - name: Replay the committed fixture
         run: forge test --match-contract ParityFixture -vv
 
+      # Written to a scratch path on purpose. Regenerating the committed
+      # fixture here would make the drift check below compare a file against
+      # a different generator seed and fail every run.
       - name: Generate fresh cases and cross-check
-        run: node scripts/parity-check.mjs --cases 96 --seed ${{ github.run_number }}
+        run: |
+          node scripts/parity-check.mjs \
+            --cases 96 \
+            --seed ${{ github.run_number }} \
+            --out test/fixtures/ci-run.json
 
       - name: Director validation gate
         run: node scripts/test-director.mjs
 
-      - name: Fail if the fixture drifted
+      - name: Fail if the committed fixture drifted
         run: |
+          rm -f test/fixtures/ci-run.json
           if ! git diff --quiet -- test/fixtures/parity.json; then
             echo "::error::test/fixtures/parity.json changed during CI."
             echo "The committed fixture no longer matches what the kernel produces."

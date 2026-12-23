@@ -16,3 +16,6 @@ broadcast/
 # Temporary QA captures (curated hero assets under docs/ ARE committed)
 qa-output/
 test-results/
+
+# Scratch parity batch generated per CI run; the pinned fixture is committed.
+test/fixtures/ci-run.json
